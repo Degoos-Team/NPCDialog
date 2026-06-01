@@ -450,9 +450,9 @@ public class NPCDialogViewPage extends InteractiveCustomUIPage {
             if (currentPage != null) {
                try {
                   UUID answerId = UUID.fromString(data.AnswerId);
-                  DialogAnswer answer = (DialogAnswer)currentPage.getAnswers().stream().filter((a) -> {
-                     return ((DialogAnswer)a).getAnswerId().equals(answerId);
-                  }).findFirst().orElse((Object)null);
+                  DialogAnswer answer = currentPage.getAnswers().stream().filter((a) -> {
+                     return a.getAnswerId().equals(answerId);
+                  }).findFirst().orElse(null);
                   if (answer != null) {
                      String answerCmd = answer.getCommand() != null && !answer.getCommand().trim().isEmpty() ? answer.getCommand() : null;
                      if (answer.getNextPageId() != null) {
