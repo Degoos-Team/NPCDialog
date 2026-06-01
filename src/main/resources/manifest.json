@@ -1,0 +1,19 @@
+{
+  "Group": "Hyronix",
+  "Name": "NPC Dialog",
+  "Version": "1.3.0",
+  "Description": "NPC Dialog system for creating and managing NPC conversations",
+  "Authors": [
+    {
+      "Name": "Hyronix"
+    }
+  ],
+  "Website": "https://hyronix.eu/",
+  "ServerVersion": "2026.03.26-89796e57b",
+  "TargetServerVersion": "2026.03.26",
+  "Dependencies": {},
+  "OptionalDependencies": {},
+  "DisabledByDefault": false,
+  "Main": "com.hytale.npcdialog.NPCDialogPlugin",
+  "IncludesAssetPack": true
+}

@@ -1,0 +1,6 @@
+{
+  "enableEntityInteraction": true,
+  "maxDialogPages": 20,
+  "maxAnswersPerPage": 6,
+  "maxDialogTextLength": 500
+}
