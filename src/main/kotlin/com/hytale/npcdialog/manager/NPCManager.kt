@@ -64,7 +64,7 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
             npcsByEntityId.clear()
             for (element in npcsArray) {
                 val npc = deserializeNPC(element.asJsonObject)
-                npcs[npc.npcId!!] = npc
+                npcs[npc.npcId!!] = npc // npcId must be set before deserialization completes
                 npc.entityId?.let { npcsByEntityId[it] = npc }
             }
             plugin.logger.at(Level.INFO).log("Loaded ${npcs.size} NPCs")
@@ -93,7 +93,7 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
     fun getAllNPCs(): Map<UUID, NPC> = HashMap(npcs)
 
     fun addNPC(npc: NPC) {
-        npcs[npc.npcId!!] = npc
+        npcs[npc.npcId!!] = npc // npcId must be set before calling addNPC
         npc.entityId?.let { npcsByEntityId[it] = npc }
         try {
             saveNPCs()
@@ -105,9 +105,10 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
 
     fun removeNPC(npcId: UUID) {
         val npc = npcs.remove(npcId)
-        if (npc != null && npc.entityId != null) {
-            npcsByEntityId.remove(npc.entityId)
-            removeInteractionFromEntity(npc.entityId!!)
+        val entityId = npc?.entityId
+        if (entityId != null) {
+            npcsByEntityId.remove(entityId)
+            removeInteractionFromEntity(entityId)
         }
         try {
             saveNPCs()
@@ -118,7 +119,7 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
     }
 
     fun updateNPC(npc: NPC) {
-        npcs[npc.npcId!!] = npc
+        npcs[npc.npcId!!] = npc // npcId must be set before calling updateNPC
         npc.entityId?.let { npcsByEntityId[it] = npc }
         try {
             saveNPCs()
@@ -161,8 +162,9 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
 
                     val rootInteractionId = "NPCDialog"
                     interactions.setInteractionId(InteractionType.Use, rootInteractionId)
-                    val hintText = if (entityNPC != null && entityNPC.interactionHint != null && !entityNPC.interactionHint!!.trim().isEmpty()) {
-                        DialogTextFormatter.stripFormatting(entityNPC.interactionHint)
+                    val hint = entityNPC?.interactionHint
+                    val hintText = if (!hint.isNullOrBlank()) {
+                        DialogTextFormatter.stripFormatting(hint)
                     } else {
                         "Press F to interact"
                     }
@@ -263,11 +265,13 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
 
                         try {
                             val nameplateType = Nameplate.getComponentType()
+                            val nt = entityNPC.nameplateText
+                            val nm = entityNPC.name
                             val text = if (entityNPC.isShowNameplate) {
-                                if (entityNPC.nameplateText != null && !entityNPC.nameplateText!!.isEmpty()) {
-                                    entityNPC.nameplateText!!
-                                } else if (entityNPC.name != null && !entityNPC.name!!.isEmpty()) {
-                                    entityNPC.name!!
+                                if (!nt.isNullOrEmpty()) {
+                                    nt
+                                } else if (!nm.isNullOrEmpty()) {
+                                    nm
                                 } else {
                                     "NPC"
                                 }
@@ -291,7 +295,7 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
                     }
                 }
             }
-            if (animationToPlay[0] != null && animationRef[0] != null && animationRef[0]!!.isValid()) {
+            if (animationToPlay[0] != null && animationRef[0]?.isValid() == true) {
                 try {
                     @Suppress("UNCHECKED_CAST")
                     AnimationUtils.playAnimation(animationRef[0] as Ref<EntityStore>, AnimationSlot.Status, animationToPlay[0], false, worldStore)
@@ -438,11 +442,11 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
         var notFoundCount = 0
 
         for (npc in npcs.values) {
-            if (npc.entityId == null) continue
+            val npcEntityId = npc.entityId ?: continue
 
             var found = false
             for (world in worlds) {
-                val entityRef = world.entityStore.getRefFromUUID(npc.entityId!!)
+                val entityRef = world.entityStore.getRefFromUUID(npcEntityId)
                 if (entityRef != null && entityRef.isValid()) {
                     addInteractionToEntity(entityRef, world)
                     restoredCount++
@@ -723,9 +727,10 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
 
     private fun serializeNPC(npc: NPC): JsonObject {
         val json = JsonObject()
-        json.addProperty("npcId", npc.npcId!!.toString())
-        if (npc.entityId != null) {
-            json.addProperty("entityId", npc.entityId!!.toString())
+        json.addProperty("npcId", npc.npcId!!.toString()) // npcId is guaranteed non-null for stored NPCs
+        val entityId = npc.entityId
+        if (entityId != null) {
+            json.addProperty("entityId", entityId.toString())
         }
 
         json.addProperty("name", npc.name)
@@ -736,40 +741,48 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
         json.addProperty("invulnerable", npc.isInvulnerable)
         json.addProperty("enableIdleAnimation", npc.isEnableIdleAnimation)
 
-        if (npc.detectedIdleAnimation != null && !npc.detectedIdleAnimation!!.trim().isEmpty()) {
-            json.addProperty("detectedIdleAnimation", npc.detectedIdleAnimation)
+        val detectedIdleAnimation = npc.detectedIdleAnimation
+        if (!detectedIdleAnimation.isNullOrBlank()) {
+            json.addProperty("detectedIdleAnimation", detectedIdleAnimation)
         }
 
-        if (npc.selectedIdleAnimation != null && !npc.selectedIdleAnimation!!.trim().isEmpty()) {
-            json.addProperty("selectedIdleAnimation", npc.selectedIdleAnimation)
+        val selectedIdleAnimation = npc.selectedIdleAnimation
+        if (!selectedIdleAnimation.isNullOrBlank()) {
+            json.addProperty("selectedIdleAnimation", selectedIdleAnimation)
         }
 
-        if (npc.interactionHint != null && !npc.interactionHint!!.trim().isEmpty()) {
-            json.addProperty("interactionHint", npc.interactionHint)
+        val interactionHint = npc.interactionHint
+        if (!interactionHint.isNullOrBlank()) {
+            json.addProperty("interactionHint", interactionHint)
         }
 
         if (npc.isShowNameplate) {
             json.addProperty("showNameplate", true)
         }
 
-        if (npc.nameplateText != null && !npc.nameplateText!!.trim().isEmpty()) {
-            json.addProperty("nameplateText", npc.nameplateText)
+        val nameplateText = npc.nameplateText
+        if (!nameplateText.isNullOrBlank()) {
+            json.addProperty("nameplateText", nameplateText)
         }
 
-        if (npc.npcPrerequisiteFailureMessage != null && !npc.npcPrerequisiteFailureMessage!!.trim().isEmpty()) {
-            json.addProperty("npcPrerequisiteFailureMessage", npc.npcPrerequisiteFailureMessage)
+        val npcPrerequisiteFailureMessage = npc.npcPrerequisiteFailureMessage
+        if (!npcPrerequisiteFailureMessage.isNullOrBlank()) {
+            json.addProperty("npcPrerequisiteFailureMessage", npcPrerequisiteFailureMessage)
         }
 
-        if (npc.requirementsNotMetTitle != null && !npc.requirementsNotMetTitle!!.trim().isEmpty()) {
-            json.addProperty("requirementsNotMetTitle", npc.requirementsNotMetTitle)
+        val requirementsNotMetTitle = npc.requirementsNotMetTitle
+        if (!requirementsNotMetTitle.isNullOrBlank()) {
+            json.addProperty("requirementsNotMetTitle", requirementsNotMetTitle)
         }
 
-        if (npc.requirementPage != null) {
-            json.add("requirementPage", serializeDialogPage(npc.requirementPage!!))
+        val requirementPage = npc.requirementPage
+        if (requirementPage != null) {
+            json.add("requirementPage", serializeDialogPage(requirementPage))
         }
 
-        if (npc.finishedPage != null) {
-            json.add("finishedPage", serializeDialogPage(npc.finishedPage!!))
+        val finishedPage = npc.finishedPage
+        if (finishedPage != null) {
+            json.add("finishedPage", serializeDialogPage(finishedPage))
         }
 
         val pagesArray = JsonArray()
@@ -781,8 +794,9 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
         }
         json.add("pages", pagesArray)
 
-        if (npc.firstPageId != null) {
-            json.addProperty("firstPageId", npc.firstPageId!!.toString())
+        val firstPageId = npc.firstPageId
+        if (firstPageId != null) {
+            json.addProperty("firstPageId", firstPageId.toString())
         }
 
         return json
@@ -790,48 +804,57 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
 
     private fun serializeDialogPage(page: DialogPage): JsonObject {
         val json = JsonObject()
-        json.addProperty("pageId", page.pageId!!.toString())
+        json.addProperty("pageId", page.pageId!!.toString()) // pageId is guaranteed non-null for stored pages
         json.addProperty("title", page.title)
         json.addProperty("content", page.content)
 
-        if (page.nextButtonText != null && !page.nextButtonText!!.trim().isEmpty()) {
-            json.addProperty("nextButtonText", page.nextButtonText)
+        val nextButtonText = page.nextButtonText
+        if (!nextButtonText.isNullOrBlank()) {
+            json.addProperty("nextButtonText", nextButtonText)
         }
 
-        if (page.nextButtonCommand != null && !page.nextButtonCommand!!.trim().isEmpty()) {
-            json.addProperty("nextButtonCommand", page.nextButtonCommand)
+        val nextButtonCommand = page.nextButtonCommand
+        if (!nextButtonCommand.isNullOrBlank()) {
+            json.addProperty("nextButtonCommand", nextButtonCommand)
         }
 
-        if (page.previousButtonText != null && !page.previousButtonText!!.trim().isEmpty()) {
-            json.addProperty("previousButtonText", page.previousButtonText)
+        val previousButtonText = page.previousButtonText
+        if (!previousButtonText.isNullOrBlank()) {
+            json.addProperty("previousButtonText", previousButtonText)
         }
 
-        if (page.closeButtonText != null && !page.closeButtonText!!.trim().isEmpty()) {
-            json.addProperty("closeButtonText", page.closeButtonText)
+        val closeButtonText = page.closeButtonText
+        if (!closeButtonText.isNullOrBlank()) {
+            json.addProperty("closeButtonText", closeButtonText)
         }
 
-        if (page.closeButtonCommand != null && !page.closeButtonCommand!!.trim().isEmpty()) {
-            json.addProperty("closeButtonCommand", page.closeButtonCommand)
+        val closeButtonCommand = page.closeButtonCommand
+        if (!closeButtonCommand.isNullOrBlank()) {
+            json.addProperty("closeButtonCommand", closeButtonCommand)
         }
 
         json.addProperty("enablePreviousButton", page.isEnablePreviousButton)
 
-        if (page.customButton1Text != null && !page.customButton1Text!!.trim().isEmpty()) {
-            json.addProperty("customButton1Text", page.customButton1Text)
+        val customButton1Text = page.customButton1Text
+        if (!customButton1Text.isNullOrBlank()) {
+            json.addProperty("customButton1Text", customButton1Text)
         }
 
-        if (page.customButton1Command != null && !page.customButton1Command!!.trim().isEmpty()) {
-            json.addProperty("customButton1Command", page.customButton1Command)
+        val customButton1Command = page.customButton1Command
+        if (!customButton1Command.isNullOrBlank()) {
+            json.addProperty("customButton1Command", customButton1Command)
         }
 
         json.addProperty("enableCustomButton1", page.isEnableCustomButton1)
 
-        if (page.customButton2Text != null && !page.customButton2Text!!.trim().isEmpty()) {
-            json.addProperty("customButton2Text", page.customButton2Text)
+        val customButton2Text = page.customButton2Text
+        if (!customButton2Text.isNullOrBlank()) {
+            json.addProperty("customButton2Text", customButton2Text)
         }
 
-        if (page.customButton2Command != null && !page.customButton2Command!!.trim().isEmpty()) {
-            json.addProperty("customButton2Command", page.customButton2Command)
+        val customButton2Command = page.customButton2Command
+        if (!customButton2Command.isNullOrBlank()) {
+            json.addProperty("customButton2Command", customButton2Command)
         }
 
         json.addProperty("enableCustomButton2", page.isEnableCustomButton2)
@@ -870,13 +893,15 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
         val answersArray = JsonArray()
         for (answer in page.answers) {
             val answerJson = JsonObject()
-            answerJson.addProperty("answerId", answer.answerId!!.toString())
+            answerJson.addProperty("answerId", answer.answerId!!.toString()) // answerId is guaranteed non-null for stored answers
             answerJson.addProperty("text", answer.text)
-            if (answer.nextPageId != null) {
-                answerJson.addProperty("nextPageId", answer.nextPageId!!.toString())
+            val nextPageId = answer.nextPageId
+            if (nextPageId != null) {
+                answerJson.addProperty("nextPageId", nextPageId.toString())
             }
-            if (answer.command != null && !answer.command!!.trim().isEmpty()) {
-                answerJson.addProperty("command", answer.command)
+            val answerCommand = answer.command
+            if (!answerCommand.isNullOrBlank()) {
+                answerJson.addProperty("command", answerCommand)
             }
             answersArray.add(answerJson)
         }
