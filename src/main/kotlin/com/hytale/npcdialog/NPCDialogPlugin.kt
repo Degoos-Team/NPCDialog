@@ -31,6 +31,9 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import java.util.logging.Level
 
 class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
@@ -89,11 +92,11 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
                     }
                 } else {
                     getLogger().at(Level.INFO).log("Universe not ready yet, will attempt to restore interactions later")
-                    scheduleRestoreLater(npcManager!!)
+                    scheduleRestoreWhenReady(requireNotNull(npcManager))
                 }
             } else {
                 getLogger().at(Level.WARNING).log("Universe not available during setup, will attempt to restore interactions later")
-                scheduleRestoreLater(npcManager!!)
+                scheduleRestoreWhenReady(requireNotNull(npcManager))
             }
 
             getCommandRegistry().registerCommand(NPCDialogCommand(this))
@@ -120,36 +123,31 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
         _instance = null
     }
 
-    private fun scheduleRestoreLater(npcManager: NPCManager) {
-        Thread({
-            var attempts = 0
-            val maxAttempts = 30
-
-            while (attempts < maxAttempts) {
+    private fun scheduleRestoreWhenReady(npcManager: NPCManager) {
+        val futureRef = AtomicReference<ScheduledFuture<*>?>()
+        val future = scheduledExecutor.scheduleWithFixedDelay(
+            {
                 try {
-                    Thread.sleep(1000L)
-                    attempts++
-                    val universe = Universe.get()
-                    if (universe != null) {
-                        val universeReady: CompletableFuture<Void> = universe.getUniverseReady()
-                        if (universeReady != null && universeReady.isDone) {
-                            Thread.sleep(2000L)
-                            npcManager.restoreInteractionsForAllNPCs()
-                            return@Thread
-                        }
+                    val universe = Universe.get() ?: return@scheduleWithFixedDelay
+                    val universeReady: CompletableFuture<Void> = universe.getUniverseReady()
+                        ?: return@scheduleWithFixedDelay
+                    universeReady.thenRun {
+                        npcManager.restoreInteractionsForAllNPCs()
+                    }.exceptionally { throwable ->
+                        (getLogger().at(Level.WARNING).withCause(throwable) as HytaleLogger.Api)
+                            .log("Failed to wait for universe ready, attempting restore anyway")
+                        npcManager.restoreInteractionsForAllNPCs()
+                        null
                     }
-                } catch (var6: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    getLogger().at(Level.WARNING).log("Interrupted while waiting for universe to be ready")
-                    break
+                    futureRef.get()?.cancel(false)
                 } catch (e: Exception) {
-                    (getLogger().at(Level.WARNING).withCause(e) as HytaleLogger.Api).log("Error while waiting for universe to be ready")
+                    (getLogger().at(Level.WARNING).withCause(e) as HytaleLogger.Api)
+                        .log("Error while polling for universe ready — will retry")
                 }
-            }
-
-            getLogger().at(Level.INFO).log("Attempting to restore interactions after waiting period")
-            npcManager.restoreInteractionsForAllNPCs()
-        }, "NPCDialog-RestoreInteractions").start()
+            },
+            1L, 1L, TimeUnit.SECONDS
+        )
+        futureRef.set(future)
     }
 
     @Throws(IOException::class)
@@ -309,7 +307,20 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
         if (handler != null) {
             questHandler = handler
             getLogger().at(Level.INFO).log("Quest handler registered by addon plugin")
-            scheduleRestoreLater(npcManager!!)
+            val universe = Universe.get()
+            val universeReady: CompletableFuture<Void>? = universe?.getUniverseReady()
+            if (universe != null && universeReady != null) {
+                universeReady.thenRun {
+                    requireNotNull(npcManager).restoreInteractionsForAllNPCs()
+                }.exceptionally { throwable ->
+                    (getLogger().at(Level.WARNING).withCause(throwable) as HytaleLogger.Api)
+                        .log("Failed to wait for universe ready, attempting restore anyway")
+                    requireNotNull(npcManager).restoreInteractionsForAllNPCs()
+                    null
+                }
+            } else {
+                scheduleRestoreWhenReady(requireNotNull(npcManager))
+            }
         }
     }
 
