@@ -29,6 +29,8 @@ import java.nio.file.StandardCopyOption
 import java.util.HashSet
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.logging.Level
 
 class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
@@ -45,6 +47,7 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
     private var commandsConfig: CommandsConfig? = null
     private var consoleCommandsConfig: ConsoleCommandsConfig? = null
     private var npcManager: NPCManager? = null
+    private lateinit var scheduledExecutor: ScheduledExecutorService
     private var questHandler: QuestHandler? = null
     private val requirementCheckers: MutableMap<String, RequirementChecker> = ConcurrentHashMap()
     private val rewardProviders: MutableMap<String, RewardProvider> = ConcurrentHashMap()
@@ -57,6 +60,9 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
         super.setup()
 
         try {
+            scheduledExecutor = Executors.newSingleThreadScheduledExecutor { r ->
+                Thread(r, "NPCDialog-AnimScheduler").also { it.isDaemon = true }
+            }
             loadConfig()
             npcManager = NPCManager(this)
             npcManager!!.loadNPCs()
@@ -102,6 +108,7 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
 
     override fun shutdown() {
         super.shutdown()
+        scheduledExecutor.shutdown()
         if (npcManager != null) {
             try {
                 npcManager!!.saveNPCs()
@@ -295,6 +302,8 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
     fun getConsoleCommandsConfig(): ConsoleCommandsConfig? = consoleCommandsConfig
 
     fun getNPCManager(): NPCManager? = npcManager
+
+    fun getScheduledExecutor(): ScheduledExecutorService = scheduledExecutor
 
     fun registerQuestHandler(handler: QuestHandler?) {
         if (handler != null) {
