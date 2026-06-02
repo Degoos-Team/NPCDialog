@@ -1,6 +1,5 @@
 package com.hytale.npcdialog.interaction
 
-import com.hypixel.hytale.component.CommandBuffer
 import com.hypixel.hytale.component.ComponentAccessor
 import com.hypixel.hytale.component.Ref
 import com.hypixel.hytale.protocol.InteractionSyncData
@@ -17,12 +16,12 @@ import java.util.UUID
 class NPCDialogInteractionSupplier(private val plugin: NPCDialogPlugin) : OpenCustomUIInteraction.CustomPageSupplier {
 
     override fun tryCreate(
-        ref: Ref<*>,
-        componentAccessor: ComponentAccessor,
+        ref: Ref<EntityStore>,
+        componentAccessor: ComponentAccessor<EntityStore>,
         playerRef: PlayerRef,
         context: InteractionContext
     ): CustomUIPage? {
-        var targetRef: Ref<*>? = context.targetEntity
+        var targetRef: Ref<EntityStore>? = context.targetEntity
         if (targetRef == null || !targetRef.isValid()) {
             val chainData: InteractionSyncData? = context.clientState
             if (chainData != null && chainData.entityId >= 0) {
@@ -34,7 +33,7 @@ class NPCDialogInteractionSupplier(private val plugin: NPCDialogPlugin) : OpenCu
 
         if (targetRef == null || !targetRef.isValid()) return null
 
-        val commandBuffer: CommandBuffer<*> = context.commandBuffer ?: return null
+        val commandBuffer = context.commandBuffer ?: return null
         val uuidComponent = commandBuffer.getComponent(targetRef, UUIDComponent.getComponentType()) as? UUIDComponent
             ?: return null
         val entityUuid: UUID = uuidComponent.uuid
