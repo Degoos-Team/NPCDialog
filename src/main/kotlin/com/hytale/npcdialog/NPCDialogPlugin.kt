@@ -68,7 +68,7 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
             }
             loadConfig()
             npcManager = NPCManager(this)
-            npcManager!!.loadNPCs()
+            requireNotNull(npcManager) { "npcManager not initialized" }.loadNPCs()
             @Suppress("UNCHECKED_CAST")
             getEntityStoreRegistry().registerSystem(NPCInteractionRestoreSystem(this) as com.hypixel.hytale.component.system.ISystem<com.hypixel.hytale.server.core.universe.world.storage.EntityStore>)
             @Suppress("UNCHECKED_CAST")
@@ -83,11 +83,11 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
                         } catch (var2: InterruptedException) {
                             Thread.currentThread().interrupt()
                         }
-                        npcManager!!.restoreInteractionsForAllNPCs()
+                        requireNotNull(npcManager) { "npcManager not initialized" }.restoreInteractionsForAllNPCs()
                     }.exceptionally { throwable ->
                         (getLogger().at(Level.WARNING).withCause(throwable) as HytaleLogger.Api)
                             .log("Failed to wait for universe ready, attempting restore anyway")
-                        npcManager!!.restoreInteractionsForAllNPCs()
+                        requireNotNull(npcManager) { "npcManager not initialized" }.restoreInteractionsForAllNPCs()
                         null
                     }
                 } else {
@@ -112,9 +112,9 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
     override fun shutdown() {
         super.shutdown()
         scheduledExecutor.shutdown()
-        if (npcManager != null) {
+        npcManager?.let { manager ->
             try {
-                npcManager!!.saveNPCs()
+                manager.saveNPCs()
             } catch (e: Exception) {
                 (getLogger().at(Level.WARNING).withCause(e) as HytaleLogger.Api).log("Failed to save NPCs on shutdown")
             }
@@ -187,7 +187,7 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
             getLogger().at(Level.INFO).log("Player permission commands config file does not exist, creating: " + playerPermissionCommandsFile.absolutePath)
             commandsConfig = CommandsConfig()
             try {
-                commandsConfig!!.save(playerPermissionCommandsFile)
+                requireNotNull(commandsConfig).save(playerPermissionCommandsFile)
                 getLogger().at(Level.INFO).log("Created player permission commands config file: " + playerPermissionCommandsFile.absolutePath)
             } catch (e: Exception) {
                 (getLogger().at(Level.SEVERE).withCause(e) as HytaleLogger.Api).log("Failed to create player permission commands config file")
@@ -200,7 +200,7 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
                 (getLogger().at(Level.WARNING).withCause(e) as HytaleLogger.Api).log("Failed to load player permission commands config, using defaults")
                 commandsConfig = CommandsConfig()
                 try {
-                    commandsConfig!!.save(playerPermissionCommandsFile)
+                    requireNotNull(commandsConfig).save(playerPermissionCommandsFile)
                     getLogger().at(Level.INFO).log("Recreated player permission commands config with defaults at: " + playerPermissionCommandsFile.absolutePath)
                 } catch (saveException: Exception) {
                     (getLogger().at(Level.SEVERE).withCause(saveException) as HytaleLogger.Api).log("Failed to save default player permission commands config")
@@ -223,7 +223,7 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
             getLogger().at(Level.INFO).log("Console commands config file does not exist, creating: " + consoleCommandsFile.absolutePath)
             consoleCommandsConfig = ConsoleCommandsConfig()
             try {
-                consoleCommandsConfig!!.save(consoleCommandsFile)
+                requireNotNull(consoleCommandsConfig).save(consoleCommandsFile)
                 getLogger().at(Level.INFO).log("Created console commands config file: " + consoleCommandsFile.absolutePath)
             } catch (e: Exception) {
                 (getLogger().at(Level.SEVERE).withCause(e) as HytaleLogger.Api).log("Failed to create console commands config file")
@@ -236,7 +236,7 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
                 (getLogger().at(Level.WARNING).withCause(e) as HytaleLogger.Api).log("Failed to load console commands config, using defaults")
                 consoleCommandsConfig = ConsoleCommandsConfig()
                 try {
-                    consoleCommandsConfig!!.save(consoleCommandsFile)
+                    requireNotNull(consoleCommandsConfig).save(consoleCommandsFile)
                     getLogger().at(Level.INFO).log("Recreated console commands config with defaults at: " + consoleCommandsFile.absolutePath)
                 } catch (saveException: Exception) {
                     (getLogger().at(Level.SEVERE).withCause(saveException) as HytaleLogger.Api).log("Failed to save default console commands config")
@@ -333,7 +333,7 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
 
     fun getQuestHandler(): QuestHandler? = questHandler
 
-    fun isQuestSystemAvailable(): Boolean = questHandler != null && questHandler!!.isQuestSystemAvailable()
+    fun isQuestSystemAvailable(): Boolean = questHandler?.isQuestSystemAvailable() == true
 
     fun getInteractionTracker(): Any? = questHandler?.getInteractionTracker()
 
