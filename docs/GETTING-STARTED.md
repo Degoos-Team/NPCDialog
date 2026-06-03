@@ -434,7 +434,7 @@ See [ARCHITECTURE.md](./ARCHITECTURE.md) for the Extension API.
 
 NPCs are stored in:
 ```
-plugins/data/NPCDialog/npcs.json
+plugins/data/NPCDialog/npcs/npcs.json
 ```
 
 This file can be edited directly, but changes require server restart.

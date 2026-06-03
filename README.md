@@ -64,7 +64,7 @@ src/main/kotlin/com/hytale/npcdialog/
 
 ### Prerequisites
 
-- **JDK 25** (specified in build.gradle)
+- **JDK 25** (specified in build.gradle.kts)
 - **Kotlin 2.1.21** compiler (managed by Gradle)
 - **Hytale Server** (Update 5) — set `hytale.path` in `~/.gradle/gradle.properties`
 
@@ -106,8 +106,8 @@ The build process will:
 
 ### Shutdown (`shutdown()`)
 
-1. Save all NPC definitions to disk
-2. Shutdown the scheduled executor
+1. Shutdown the scheduled executor
+2. Save all NPC definitions to disk
 3. Clean up plugin instance
 
 ## Configuration
@@ -186,7 +186,7 @@ plugin.registerQuestHandler(object : QuestHandler {
 ### Thread Safety
 
 - **NPCManager** uses `ConcurrentHashMap` for NPC storage
-- **NPCInteractionTracker** uses `ConcurrentHashMap<UUID, ConcurrentHashSet<UUID>>` for thread-safe interaction history
+- **NPCInteractionTracker** uses `ConcurrentHashMap<UUID, MutableSet<UUID>>` for thread-safe interaction history
 - Plugin uses a single-threaded `ScheduledExecutorService` for all scheduled tasks
 
 ### ECS Integration

@@ -543,8 +543,8 @@ For detailed configuration options, see `docs/CONFIGURATION.md`.
 
 ### Shutdown (shutdown())
 
-1. Save all NPC definitions to disk
-2. Shutdown the scheduled executor (cancel pending tasks)
+1. Shutdown the scheduled executor (cancel pending tasks)
+2. Save all NPC definitions to disk
 3. Clean up plugin instance reference
 
 **File:** `src/main/kotlin/com/hytale/npcdialog/NPCDialogPlugin.kt`
@@ -587,7 +587,7 @@ Tracks player-NPC interactions for quest system:
 recordInteraction(playerId: UUID, npcId: UUID)     // Record interaction
 hasTalkedToNPC(playerId: UUID, npcId: UUID): Boolean
 markInteractionAsFinished(playerId: UUID, npcId: UUID)
-getPlayerInteractions(): Map<UUID, Set<UUID>>      // Defensive copy
+getPlayerInteractions(playerId: UUID?): Set<UUID>  // Defensive copy
 ```
 
 ### DialogTextFormatter
@@ -597,7 +597,7 @@ getPlayerInteractions(): Map<UUID, Set<UUID>>      // Defensive copy
 Utility for parsing dialog text with formatting tags:
 
 ```kotlin
-fun format(text: String): String           // Apply formatting
+fun format(input: String?): Message        // Apply formatting
 fun stripFormatting(text: String): String  // Remove all tags
 
 // Supported tags: {b}, {i}, {m}, {#HEXCOLOR}

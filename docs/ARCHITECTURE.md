@@ -135,7 +135,8 @@ QuestReward ──┬─ itemRewards[] (ItemReward)
 - **Methods:**
   - `recordInteraction()` - Add NPC to player's interaction history
   - `hasTalkedToNPC()` - Check if player has interacted
-  - `markInteractionAsFinished()` - Mark as completed
+  - `getPlayerInteractions()` - Get set of NPCs player has interacted with
+  - `clearPlayerInteractions()` - Clear player's interaction history
 
 ### 4. Extension Points (API)
 
@@ -147,8 +148,8 @@ QuestReward ──┬─ itemRewards[] (ItemReward)
 
 **Plugin stores maps of extensions:**
 ```kotlin
-private val requirementCheckers: Map<String, RequirementChecker>
-private val rewardProviders: Map<String, RewardProvider>
+private val requirementCheckers: MutableMap<String, RequirementChecker>
+private val rewardProviders: MutableMap<String, RewardProvider>
 private var questHandler: QuestHandler?
 ```
 
