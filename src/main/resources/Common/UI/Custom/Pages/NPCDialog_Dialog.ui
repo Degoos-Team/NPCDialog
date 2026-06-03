@@ -64,6 +64,14 @@ $C.@Container {
           Wrap: true
         );
       }
+
+      // Container for clickable segment rendering (LINK labels + COMMAND buttons).
+      // Populated dynamically via appendInline when the page content contains markdown syntax.
+      // Hidden when plain-text-only content is rendered via #DialogContent.
+      Group #ClickableElements {
+        LayoutMode: Top;
+        Visible: false;
+      }
     }
 
     // Answer Buttons - height fits visible buttons only so dialog content can expand above

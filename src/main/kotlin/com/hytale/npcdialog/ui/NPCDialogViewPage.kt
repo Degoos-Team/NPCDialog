@@ -9,6 +9,7 @@ import com.hypixel.hytale.logger.HytaleLogger
 import com.hypixel.hytale.protocol.packets.interface_.CustomPageLifetime
 import com.hypixel.hytale.protocol.packets.interface_.CustomUIEventBindingType
 import com.hypixel.hytale.server.core.HytaleServer
+import com.hypixel.hytale.server.core.Message
 import com.hypixel.hytale.server.core.command.system.CommandManager
 import com.hypixel.hytale.server.core.console.ConsoleSender
 import com.hypixel.hytale.server.core.entity.entities.Player
@@ -25,7 +26,11 @@ import com.hytale.npcdialog.config.ConsoleCommandsConfig
 import com.hytale.npcdialog.model.DialogAnswer
 import com.hytale.npcdialog.model.DialogPage
 import com.hytale.npcdialog.model.NPC
+import com.hytale.npcdialog.util.Clickable
+import com.hytale.npcdialog.util.ClickableKind
+import com.hytale.npcdialog.util.DialogMarkdownParser
 import com.hytale.npcdialog.util.DialogTextFormatter
+import com.hytale.npcdialog.util.PlainText
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
@@ -195,6 +200,106 @@ class NPCDialogViewPage(
         }
     }
 
+    /**
+     * Renders the dialog page content into the UI.
+     *
+     * If the parsed content contains no [Clickable] segments, the existing plain-text path is
+     * preserved exactly: a single [DialogTextFormatter]-formatted [Message] is set on
+     * `#DialogContent.TextSpans` and `#ClickableElements` remains hidden. This guarantees
+     * zero regression for pages without markdown syntax.
+     *
+     * When at least one [Clickable] segment is present, the content is rendered as an ordered
+     * sequence inside `#ClickableElements`:
+     * - [PlainText] segments -> a [Label] node whose `TextSpans` is set via [DialogTextFormatter]
+     * - [Clickable] LINK segments -> a [Label] node whose `TextSpans` carries `Message.link(url)`
+     *   so the Hytale client shows its built-in URL confirmation modal on click (RESEARCH A1)
+     * - [Clickable] COMMAND segments -> a [TextButton] bound with `Action=clickableConfirm` and
+     *   `ClickableIndex=<N>` where N is the 0-based index among [Clickable]-only segments
+     *
+     * Pitfall 1 (RESEARCH): each LINK span is rendered in its own inline Label so that a
+     * single `Message.raw(...).link(...)` node is never mixed with non-linked spans in a join.
+     */
+    private fun renderDialogContent(
+        commandBuilder: UICommandBuilder,
+        eventBuilder: UIEventBuilder,
+        content: String
+    ) {
+        val segments = DialogMarkdownParser.parse(content)
+        val hasClickable = segments.any { it is Clickable }
+
+        if (!hasClickable) {
+            // Plain-text path — preserve exact existing behavior (no regression)
+            commandBuilder.set("#DialogContent.TextSpans", DialogTextFormatter.format(content))
+            commandBuilder.set("#ClickableElements.Visible", false)
+            commandBuilder.set("#DialogContent.Visible", true)
+            return
+        }
+
+        // Segment-based path: hide the plain label, populate the clickable container
+        commandBuilder.set("#DialogContent.Visible", false)
+        commandBuilder.set("#ClickableElements.Visible", true)
+        commandBuilder.clear("#ClickableElements")
+
+        var segmentIndex = 0
+        var clickableIndex = 0
+        for (segment in segments) {
+            when (segment) {
+                is PlainText -> {
+                    val plainId = "PlainTextSeg$segmentIndex"
+                    commandBuilder.appendInline(
+                        "#ClickableElements",
+                        "Label #$plainId { Style: (TextColor: #ffffff(1), FontSize: 14, Wrap: true); }"
+                    )
+                    commandBuilder.set(
+                        "#ClickableElements #$plainId.TextSpans",
+                        DialogTextFormatter.format(segment.text)
+                    )
+                    segmentIndex++
+                }
+                is Clickable -> {
+                    val escapedLabel = segment.label.replace("\\", "\\\\").replace("\"", "\\\"")
+                    when (segment.kind) {
+                        ClickableKind.LINK -> {
+                            // Pitfall 1: each LINK in its own Label node — no mixed join
+                            commandBuilder.appendInline(
+                                "#ClickableElements",
+                                "Label #ClickableLink$segmentIndex { " +
+                                "Style: (TextColor: #aaddff(1), FontSize: 14); " +
+                                "Anchor: (Height: 22); Padding: (Bottom: 2); }"
+                            )
+                            commandBuilder.set(
+                                "#ClickableElements #ClickableLink$segmentIndex.TextSpans",
+                                Message.raw(segment.label)
+                                    .color("#aaddff")
+                                    .link(segment.target)
+                            )
+                        }
+                        ClickableKind.COMMAND -> {
+                            commandBuilder.appendInline(
+                                "#ClickableElements",
+                                "Group #ClickableCmdGroup$segmentIndex { " +
+                                "LayoutMode: Left; Anchor: (Height: 26); Padding: (Bottom: 2); " +
+                                "TextButton #ClickableCmd$segmentIndex { Text: \"$escapedLabel\"; Anchor: (Height: 24); " +
+                                "Style: (Default: (Background: (Color: #2a4a2a(1)), LabelStyle: (TextColor: #aaffaa(1))), " +
+                                "Hovered: (Background: (Color: #3a6a3a(1)), LabelStyle: (TextColor: #ccffcc(1)))); } }"
+                            )
+                            // ClickableIndex is the 0-based index among Clickable-only segments
+                            // (Task 3's handleClickableConfirm uses the same convention)
+                            eventBuilder.addEventBinding(
+                                CustomUIEventBindingType.Activating,
+                                "#ClickableCmdGroup$segmentIndex #ClickableCmd$segmentIndex",
+                                EventData.of("Action", "clickableConfirm").append("ClickableIndex", clickableIndex.toString()),
+                                false
+                            )
+                            clickableIndex++
+                        }
+                    }
+                    segmentIndex++
+                }
+            }
+        }
+    }
+
     private fun buildNormalPage(npc: NPC, commandBuilder: UICommandBuilder, eventBuilder: UIEventBuilder) {
         val capturedPageId = currentPageId
         val currentPage: DialogPage? = when {
@@ -224,7 +329,7 @@ class NPCDialogViewPage(
             currentPage.title?.takeUnless { it.isBlank() } ?: npc.displayTitle
         ))
         val dialogContent = currentPage.content ?: ""
-        commandBuilder.set("#DialogContent.TextSpans", DialogTextFormatter.format(dialogContent))
+        renderDialogContent(commandBuilder, eventBuilder, dialogContent)
 
         var answerIndex = 0
         for (answer in currentPage.answers) {
@@ -657,6 +762,7 @@ class NPCDialogViewPage(
 class DialogPageData {
     var Action: String? = null
     var AnswerId: String? = null
+    var ClickableIndex: String? = null
 
     companion object {
         val CODEC: BuilderCodec<DialogPageData> = BuilderCodec.builder(DialogPageData::class.java) { DialogPageData() }
@@ -669,6 +775,11 @@ class DialogPageData {
                 KeyedCodec("AnswerId", Codec.STRING),
                 { d, v -> (d as DialogPageData).AnswerId = v as? String },
                 { d -> (d as DialogPageData).AnswerId }
+            )
+            .addField(
+                KeyedCodec("ClickableIndex", Codec.STRING),
+                { d, v -> (d as DialogPageData).ClickableIndex = v as? String },
+                { d -> (d as DialogPageData).ClickableIndex }
             )
             .build()
     }
