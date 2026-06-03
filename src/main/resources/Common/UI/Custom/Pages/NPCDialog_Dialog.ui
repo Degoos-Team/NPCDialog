@@ -65,11 +65,13 @@ $C.@Container {
         );
       }
 
-      // Container for clickable segment rendering (LINK labels + COMMAND buttons).
+      // Container for clickable segment rendering (LINK buttons + COMMAND buttons + plain-text Labels).
       // Populated dynamically via appendInline when the page content contains markdown syntax.
       // Hidden when plain-text-only content is rendered via #DialogContent.
+      // LayoutMode: Left allows segments to flow inline (horizontally) without forced line breaks
+      // between each node — fixes Issue 3a where each segment appeared on its own row.
       Group #ClickableElements {
-        LayoutMode: Top;
+        LayoutMode: Left;
         Visible: false;
       }
     }
