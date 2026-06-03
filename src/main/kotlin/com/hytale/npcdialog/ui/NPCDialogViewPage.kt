@@ -229,105 +229,113 @@ class NPCDialogViewPage(
         val hasClickable = segments.any { it is Clickable }
 
         if (!hasClickable) {
-            // Plain-text path — preserve exact existing behavior (no regression)
             commandBuilder.set("#DialogContent.TextSpans", DialogTextFormatter.format(content))
             commandBuilder.set("#ClickableElements.Visible", false)
             commandBuilder.set("#DialogContent.Visible", true)
             return
         }
 
-        // Segment-based path: hide the plain label, populate the inline clickable container.
-        // #ClickableElements uses LayoutMode: Left so segments flow horizontally without
-        // forced line breaks between each node (Issue 3a fix — see NPCDialog_Dialog.ui).
         commandBuilder.set("#DialogContent.Visible", false)
         commandBuilder.set("#ClickableElements.Visible", true)
         commandBuilder.clear("#ClickableElements")
 
-        var segmentIndex = 0
+        // Split at newlines first so each line becomes its own LayoutMode:Left row inside
+        // #ClickableElements (which is LayoutMode:Top). This mirrors the buildAnimationList
+        // pattern: one Group per row, children inside the group flow Left without overflow.
+        val lines = content.split("\n")
+        var lineIndex = 0
         var clickableIndex = 0
 
-        // Accumulate adjacent PlainText segments so they are joined into a single Label
-        // (avoids inline breaks between text runs that had no clickables between them).
-        val plainBuffer = mutableListOf<Message>()
+        for (line in lines) {
+            val lineSegments = DialogMarkdownParser.parse(line)
+            val lineId = "DLine$lineIndex"
 
-        fun flushPlainBuffer() {
-            if (plainBuffer.isEmpty()) return
-            val plainId = "PlainTextSeg$segmentIndex"
+            // Build the child node definitions for this line inline.
+            // TextSpans cannot be embedded as a Message in the inline definition string, so we
+            // declare empty Text nodes here and set their TextSpans via separate set() calls below.
+            val childDefs = StringBuilder()
+            var childIdx = 0
+            for (segment in lineSegments) {
+                when (segment) {
+                    is PlainText -> {
+                        childDefs.append("Label #${lineId}_P$childIdx { Style: (TextColor: #ffffff(1), FontSize: 14); } ")
+                    }
+                    is Clickable -> when (segment.kind) {
+                        ClickableKind.LINK ->
+                            childDefs.append(
+                                "TextButton #${lineId}_L$childIdx { Text: \"\"; Anchor: (Height: 20); " +
+                                "Style: (Default: (Background: (Color: #00000000), LabelStyle: (TextColor: #aaddff(1), FontSize: 14)), " +
+                                "Hovered: (Background: (Color: #00000000), LabelStyle: (TextColor: #cceeff(1), FontSize: 14))); } "
+                            )
+                        ClickableKind.COMMAND ->
+                            childDefs.append(
+                                "TextButton #${lineId}_C$childIdx { Text: \"\"; Anchor: (Height: 20); " +
+                                "Style: (Default: (Background: (Color: #00000000), LabelStyle: (TextColor: #aaffaa(1), FontSize: 14)), " +
+                                "Hovered: (Background: (Color: #00000000), LabelStyle: (TextColor: #ccffcc(1), FontSize: 14))); } "
+                            )
+                    }
+                }
+                childIdx++
+            }
+
+            // If the line was blank or produced no segments, emit a small spacer row.
+            if (childDefs.isEmpty()) {
+                commandBuilder.appendInline(
+                    "#ClickableElements",
+                    "Group #${lineId}_spacer { LayoutMode: Left; Anchor: (Height: 8); }"
+                )
+                lineIndex++
+                continue
+            }
+
             commandBuilder.appendInline(
                 "#ClickableElements",
-                "Label #$plainId { Style: (TextColor: #ffffff(1), FontSize: 14, Wrap: true); }"
+                "Group #$lineId { LayoutMode: Left; Anchor: (Height: 22); $childDefs}"
             )
-            val joined = if (plainBuffer.size == 1) plainBuffer[0]
-                         else Message.join(*plainBuffer.toTypedArray())
-            commandBuilder.set("#ClickableElements #$plainId.TextSpans", joined)
-            plainBuffer.clear()
-            segmentIndex++
-        }
 
-        for (segment in segments) {
-            when (segment) {
-                is PlainText -> {
-                    // Accumulate; flush when a clickable or end-of-list is reached
-                    plainBuffer.add(DialogTextFormatter.format(segment.text))
-                }
-                is Clickable -> {
-                    // Flush any buffered plain text before the clickable node
-                    flushPlainBuffer()
-
-                    when (segment.kind) {
-                        ClickableKind.LINK -> {
-                            // A1 fallback: render LINK as a TextButton that fires clickableLinkOpen.
-                            // The server re-parses the page content and resolves the URL by index,
-                            // then sends the URL to the player as a chat message (no client URL-open
-                            // API was found in the Hytale server surface — grep returned no results).
-                            commandBuilder.appendInline(
-                                "#ClickableElements",
-                                "TextButton #ClickableLink$segmentIndex { Text: \"\"; Anchor: (Height: 24); " +
-                                "Style: (Default: (Background: (Color: #1a2a4a(1)), LabelStyle: (TextColor: #aaddff(1))), " +
-                                "Hovered: (Background: (Color: #2a3a6a(1)), LabelStyle: (TextColor: #cceeFF(1)))); }"
-                            )
-                            // Apply {#color}...{/} formatting to the label text (Issue 3b fix)
-                            commandBuilder.set(
-                                "#ClickableElements #ClickableLink$segmentIndex.TextSpans",
-                                DialogTextFormatter.format(segment.label)
-                            )
-                            eventBuilder.addEventBinding(
-                                CustomUIEventBindingType.Activating,
-                                "#ClickableLink$segmentIndex",
-                                EventData.of("Action", "clickableLinkOpen").append("ClickableIndex", clickableIndex.toString()),
-                                false
-                            )
-                            clickableIndex++
-                        }
-                        ClickableKind.COMMAND -> {
-                            commandBuilder.appendInline(
-                                "#ClickableElements",
-                                "TextButton #ClickableCmd$segmentIndex { Text: \"\"; Anchor: (Height: 24); " +
-                                "Style: (Default: (Background: (Color: #2a4a2a(1)), LabelStyle: (TextColor: #aaffaa(1))), " +
-                                "Hovered: (Background: (Color: #3a6a3a(1)), LabelStyle: (TextColor: #ccffcc(1)))); }"
-                            )
-                            // Apply {#color}...{/} formatting to the label text (Issue 3b fix)
-                            commandBuilder.set(
-                                "#ClickableElements #ClickableCmd$segmentIndex.TextSpans",
-                                DialogTextFormatter.format(segment.label)
-                            )
-                            // ClickableIndex is the 0-based index among ALL Clickable segments
-                            // in document order (both LINK and COMMAND share this counter).
-                            eventBuilder.addEventBinding(
-                                CustomUIEventBindingType.Activating,
-                                "#ClickableCmd$segmentIndex",
-                                EventData.of("Action", "clickableConfirm").append("ClickableIndex", clickableIndex.toString()),
-                                false
-                            )
-                            clickableIndex++
+            // Set TextSpans and event bindings for each segment in this line.
+            // Selector pattern mirrors buildAnimationList: "#GroupId #ChildId" (descendant path).
+            childIdx = 0
+            for (segment in lineSegments) {
+                when (segment) {
+                    is PlainText -> {
+                        commandBuilder.set(
+                            "#$lineId #${lineId}_P$childIdx.TextSpans",
+                            DialogTextFormatter.format(segment.text)
+                        )
+                    }
+                    is Clickable -> {
+                        val labelMsg = DialogTextFormatter.format(segment.label)
+                        when (segment.kind) {
+                            ClickableKind.LINK -> {
+                                commandBuilder.set("#$lineId #${lineId}_L$childIdx.TextSpans", labelMsg)
+                                eventBuilder.addEventBinding(
+                                    CustomUIEventBindingType.Activating,
+                                    "#$lineId #${lineId}_L$childIdx",
+                                    EventData.of("Action", "clickableLinkOpen")
+                                        .append("ClickableIndex", clickableIndex.toString()),
+                                    false
+                                )
+                                clickableIndex++
+                            }
+                            ClickableKind.COMMAND -> {
+                                commandBuilder.set("#$lineId #${lineId}_C$childIdx.TextSpans", labelMsg)
+                                eventBuilder.addEventBinding(
+                                    CustomUIEventBindingType.Activating,
+                                    "#$lineId #${lineId}_C$childIdx",
+                                    EventData.of("Action", "clickableConfirm")
+                                        .append("ClickableIndex", clickableIndex.toString()),
+                                    false
+                                )
+                                clickableIndex++
+                            }
                         }
                     }
-                    segmentIndex++
                 }
+                childIdx++
             }
+            lineIndex++
         }
-        // Flush any remaining plain text after the last segment
-        flushPlainBuffer()
     }
 
     private fun buildNormalPage(npc: NPC, commandBuilder: UICommandBuilder, eventBuilder: UIEventBuilder) {

@@ -71,7 +71,7 @@ $C.@Container {
       // LayoutMode: Left allows segments to flow inline (horizontally) without forced line breaks
       // between each node — fixes Issue 3a where each segment appeared on its own row.
       Group #ClickableElements {
-        LayoutMode: Left;
+        LayoutMode: Top;
         Visible: false;
       }
     }
