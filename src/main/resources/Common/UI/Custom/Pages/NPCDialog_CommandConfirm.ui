@@ -1,0 +1,70 @@
+$C = "../Common.ui";
+
+$C.@PageOverlay {}
+
+$C.@Container {
+  Anchor: (Width: 500, Height: 260);
+
+  #Content {
+    LayoutMode: Top;
+    Padding: (Left: 24, Right: 24, Top: 24, Bottom: 16);
+
+    // Title row
+    Group {
+      LayoutMode: Left;
+      Anchor: (Height: 30);
+      Padding: (Bottom: 8);
+
+      Label {FlexWeight: 1;} // Spacer left
+
+      Label {
+        Text: "Run this command?";
+        Style: (
+          TextColor: #ffffff(1),
+          FontSize: 16,
+          RenderBold: true
+        );
+      }
+
+      Label {FlexWeight: 1;} // Spacer right
+    }
+
+    // Command preview
+    Group {
+      LayoutMode: TopScrolling;
+      FlexWeight: 1;
+      ScrollbarStyle: $C.@DefaultScrollbarStyle;
+      Padding: (Top: 8, Bottom: 8);
+
+      Label #CommandText {
+        Text: "/command";
+        Style: (
+          TextColor: #aaffaa(1),
+          FontSize: 14,
+          Wrap: true
+        );
+      }
+    }
+
+    // Button row
+    Group {
+      LayoutMode: Left;
+      Anchor: (Height: 40);
+      Padding: (Top: 12, Left: 4, Right: 4);
+
+      $C.@SecondaryTextButton #ConfirmButton {
+        Text: "Confirm";
+        FlexWeight: 1;
+        Anchor: (Height: 33, Right: 6);
+      }
+
+      $C.@CancelTextButton #CancelButton {
+        Text: "Cancel";
+        FlexWeight: 1;
+        Anchor: (Height: 33, Left: 6);
+      }
+    }
+  }
+}
+
+$C.@BackButton {}

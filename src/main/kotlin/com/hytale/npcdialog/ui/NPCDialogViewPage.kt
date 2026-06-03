@@ -8,21 +8,15 @@ import com.hypixel.hytale.component.Store
 import com.hypixel.hytale.logger.HytaleLogger
 import com.hypixel.hytale.protocol.packets.interface_.CustomPageLifetime
 import com.hypixel.hytale.protocol.packets.interface_.CustomUIEventBindingType
-import com.hypixel.hytale.server.core.HytaleServer
 import com.hypixel.hytale.server.core.Message
-import com.hypixel.hytale.server.core.command.system.CommandManager
-import com.hypixel.hytale.server.core.console.ConsoleSender
 import com.hypixel.hytale.server.core.entity.entities.Player
 import com.hypixel.hytale.server.core.entity.entities.player.pages.InteractiveCustomUIPage
 import com.hypixel.hytale.server.core.ui.builder.EventData
 import com.hypixel.hytale.server.core.ui.builder.UICommandBuilder
 import com.hypixel.hytale.server.core.ui.builder.UIEventBuilder
 import com.hypixel.hytale.server.core.universe.PlayerRef
-import com.hypixel.hytale.server.core.universe.world.World
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore
 import com.hytale.npcdialog.NPCDialogPlugin
-import com.hytale.npcdialog.config.CommandsConfig
-import com.hytale.npcdialog.config.ConsoleCommandsConfig
 import com.hytale.npcdialog.model.DialogAnswer
 import com.hytale.npcdialog.model.DialogPage
 import com.hytale.npcdialog.model.NPC
@@ -31,11 +25,10 @@ import com.hytale.npcdialog.util.ClickableKind
 import com.hytale.npcdialog.util.DialogMarkdownParser
 import com.hytale.npcdialog.util.DialogTextFormatter
 import com.hytale.npcdialog.util.PlainText
+import com.hytale.npcdialog.util.executeDialogCommand
+import com.hytale.npcdialog.util.executeDialogCommandDeferred
 import java.util.UUID
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeUnit
 import java.util.logging.Level
-import java.util.regex.Matcher
 
 class NPCDialogViewPage(
     playerRef: PlayerRef,
@@ -512,109 +505,11 @@ class NPCDialogViewPage(
     }
 
     private fun executeCommand(player: Player, command: String) {
-        if (command.isBlank()) return
-        try {
-            val commandManager = CommandManager.get() ?: return
-            val playerName = playerRef.uuid.toString().trim()
-            if (playerName.isEmpty()) {
-                plugin.logger.at(Level.WARNING).log("Player name is empty, cannot replace selectors")
-                return
-            }
-            var processedCommand = command.replace("{player}", playerName)
-            val baseCommand = processedCommand.trim().split("\\s+".toRegex())[0].lowercase()
-            val consoleCommandsConfig: ConsoleCommandsConfig? = plugin.getConsoleCommandsConfig()
-            val shouldExecuteAsConsole = consoleCommandsConfig != null &&
-                (consoleCommandsConfig.shouldExecuteAsConsole(processedCommand) ||
-                    consoleCommandsConfig.shouldExecuteAsConsole(baseCommand))
-            processedCommand = processedCommand.replace(Regex("@p(\\[.*?\\])?(?=\\s|\$)"), Matcher.quoteReplacement(playerName))
-            processedCommand = processedCommand.replace(Regex("@s(\\[.*?\\])?(?=\\s|\$)"), Matcher.quoteReplacement(playerName))
-            processedCommand = processedCommand.replace("@p", playerName)
-            processedCommand = processedCommand.replace("@s", playerName)
-            val finalProcessedCommand = processedCommand
-            val finalCommandManager = commandManager
-            if (shouldExecuteAsConsole) {
-                val consoleSender = ConsoleSender.INSTANCE
-                finalCommandManager.handleCommand(consoleSender, finalProcessedCommand)
-            } else {
-                val commandsConfig: CommandsConfig? = plugin.getCommandsConfig()
-                val needsPermission = commandsConfig != null && commandsConfig.requiresPlayerPermission(finalProcessedCommand)
-                if (needsPermission && commandsConfig != null) {
-                    val permission = commandsConfig.getPermissionForCommand(finalProcessedCommand)
-                    grantPermissionTemporarilyViaCommand(player, permission) {
-                        finalCommandManager.handleCommand(playerRef, finalProcessedCommand)
-                    }
-                } else {
-                    finalCommandManager.handleCommand(playerRef, finalProcessedCommand)
-                }
-            }
-        } catch (e: Exception) {
-            (plugin.logger.at(Level.WARNING).withCause(e) as HytaleLogger.Api)
-                .log("Failed to execute command: $command")
-        }
+        executeDialogCommand(plugin, player, playerRef, command)
     }
 
     private fun executeCommandDeferred(player: Player, command: String, store: Store<EntityStore>) {
-        if (command.isBlank()) return
-        var world: World? = null
-        try {
-            val ext = store.externalData
-            if (ext is EntityStore) {
-                world = ext.world
-            }
-        } catch (_: Exception) {}
-        val w: World? = world
-        HytaleServer.SCHEDULED_EXECUTOR.schedule({
-            if (w != null) {
-                w.execute { executeCommand(player, command) }
-            } else {
-                executeCommand(player, command)
-            }
-        }, 200L, TimeUnit.MILLISECONDS)
-    }
-
-    private fun grantPermissionTemporarilyViaCommand(player: Player, permission: String?, callback: Runnable) {
-        if (permission.isNullOrBlank()) {
-            callback.run()
-            return
-        }
-        val playerUuid = playerRef.uuid
-        val commandManager = CommandManager.get()
-        if (commandManager == null) {
-            callback.run()
-            return
-        }
-        if (playerRef.hasPermission(permission)) {
-            callback.run()
-            return
-        }
-        val console = ConsoleSender.INSTANCE
-        val finalCommandManager = commandManager
-        try {
-            val grantCommand = "lp user $playerUuid permission set $permission true"
-            commandManager.handleCommand(console, grantCommand)
-            try {
-                Thread.sleep(100L)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
-            callback.run()
-            CompletableFuture.runAsync {
-                try {
-                    Thread.sleep(500L)
-                    val revokeCommand = "lp user $playerUuid permission unset $permission"
-                    finalCommandManager.handleCommand(console, revokeCommand)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                } catch (e: Exception) {
-                    (plugin.logger.at(Level.WARNING).withCause(e) as HytaleLogger.Api)
-                        .log("Failed to revoke temporary permission: $permission")
-                }
-            }
-        } catch (e: Exception) {
-            (plugin.logger.at(Level.WARNING).withCause(e) as HytaleLogger.Api)
-                .log("Failed to grant temporary permission via LuckPerms /lp command: $permission")
-            callback.run()
-        }
+        executeDialogCommandDeferred(plugin, player, playerRef, command, store)
     }
 
     private fun handleNext(player: Player, store: Store<EntityStore>) {
