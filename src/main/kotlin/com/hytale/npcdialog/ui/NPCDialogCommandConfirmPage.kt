@@ -7,16 +7,13 @@ import com.hypixel.hytale.component.Ref
 import com.hypixel.hytale.component.Store
 import com.hypixel.hytale.protocol.packets.interface_.CustomPageLifetime
 import com.hypixel.hytale.protocol.packets.interface_.CustomUIEventBindingType
-import com.hypixel.hytale.server.core.entity.entities.Player
 import com.hypixel.hytale.server.core.entity.entities.player.pages.InteractiveCustomUIPage
 import com.hypixel.hytale.server.core.ui.builder.EventData
 import com.hypixel.hytale.server.core.ui.builder.UICommandBuilder
 import com.hypixel.hytale.server.core.ui.builder.UIEventBuilder
 import com.hypixel.hytale.server.core.universe.PlayerRef
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore
-import com.hytale.npcdialog.NPCDialogPlugin
 import com.hytale.npcdialog.util.DialogTextFormatter
-import com.hytale.npcdialog.util.executeDialogCommandDeferred
 
 /**
  * A modal confirmation page shown when a player clicks a COMMAND-type clickable element
@@ -31,10 +28,16 @@ import com.hytale.npcdialog.util.executeDialogCommandDeferred
  * [com.hytale.npcdialog.util.CommandExecutor] (same player-selector replacement,
  * console-routing, and LuckPerms permission-grant flow as [NPCDialogViewPage]).
  */
+/**
+ * @param commandLabel display text shown in the confirm modal (may contain `{#color}` tags)
+ * @param onConfirm callback invoked after `close()` when the player clicks Confirm;
+ *   supplied by [NPCDialogViewPage] so command execution goes through the same
+ *   [executeDialogCommandDeferred] path used by all other NPC button commands
+ */
 class NPCDialogCommandConfirmPage(
     playerRef: PlayerRef,
-    private val plugin: NPCDialogPlugin,
-    private val command: String
+    private val commandLabel: String,
+    private val onConfirm: () -> Unit
 ) : InteractiveCustomUIPage<ConfirmPageData>(playerRef, CustomPageLifetime.CanDismiss, ConfirmPageData.CODEC) {
 
     override fun build(
@@ -44,7 +47,7 @@ class NPCDialogCommandConfirmPage(
         store: Store<EntityStore>
     ) {
         commandBuilder.append("Pages/NPCDialog_CommandConfirm.ui")
-        commandBuilder.set("#CommandText.TextSpans", DialogTextFormatter.format(command))
+        commandBuilder.set("#CommandText.TextSpans", DialogTextFormatter.format(commandLabel))
         eventBuilder.addEventBinding(
             CustomUIEventBindingType.Activating,
             "#ConfirmButton",
@@ -65,17 +68,12 @@ class NPCDialogCommandConfirmPage(
         data: ConfirmPageData
     ) {
         super.handleDataEvent(ref, store, data)
-        val player = store.getComponent(ref, Player.getComponentType()) as? Player ?: return
         when (data.Action) {
             "confirm" -> {
-                // Close first so the close packet is sent before the command runs (RESEARCH anti-pattern note)
                 close()
-                executeDialogCommandDeferred(plugin, player, playerRef, command, store)
+                onConfirm()
             }
-            "cancel" -> {
-                // Close only — dialog page resurfaces automatically (Pitfall 2)
-                close()
-            }
+            "cancel" -> close()
         }
     }
 }

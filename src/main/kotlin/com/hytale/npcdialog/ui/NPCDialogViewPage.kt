@@ -582,7 +582,10 @@ class NPCDialogViewPage(
         val segment = clickableSegments.getOrNull(index) ?: return
         // Guard: only open the confirm modal for COMMAND segments (T-06-03)
         if (segment.kind != ClickableKind.COMMAND) return
-        val confirmPage = NPCDialogCommandConfirmPage(playerRef, plugin, segment.target)
+        val target = segment.target
+        val confirmPage = NPCDialogCommandConfirmPage(playerRef, segment.label) {
+            executeCommandDeferred(player, target, store)
+        }
         player.pageManager.openCustomPage(ref, store, confirmPage)
     }
 
