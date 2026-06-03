@@ -202,15 +202,23 @@ class NPCDialogViewPage(
      * zero regression for pages without markdown syntax.
      *
      * When at least one [Clickable] segment is present, the content is rendered as an ordered
-     * sequence inside `#ClickableElements`:
-     * - [PlainText] segments -> a [Label] node whose `TextSpans` is set via [DialogTextFormatter]
-     * - [Clickable] LINK segments -> a [Label] node whose `TextSpans` carries `Message.link(url)`
-     *   so the Hytale client shows its built-in URL confirmation modal on click (RESEARCH A1)
+     * inline sequence inside `#ClickableElements` (LayoutMode: Left, wrapping):
+     * - [PlainText] segments -> a [Label] node whose `TextSpans` is set via [DialogTextFormatter].
+     *   Consecutive plain-text segments are joined with [Message.join] into a single Label to
+     *   avoid spurious inline breaks between adjacent text runs (Issue 3a fix).
+     * - [Clickable] LINK segments -> a [TextButton] bound with `Action=clickableLinkOpen` and
+     *   `ClickableIndex=<N>`. Assumption A1 (client-side `Message.link`) failed in live testing —
+     *   this fallback uses a server-handled event that re-parses the segment and opens the URL
+     *   or displays it to the player (Issue 2 fix).
      * - [Clickable] COMMAND segments -> a [TextButton] bound with `Action=clickableConfirm` and
-     *   `ClickableIndex=<N>` where N is the 0-based index among [Clickable]-only segments
+     *   `ClickableIndex=<N>` where N is the 0-based index among ALL [Clickable] segments.
      *
-     * Pitfall 1 (RESEARCH): each LINK span is rendered in its own inline Label so that a
-     * single `Message.raw(...).link(...)` node is never mixed with non-linked spans in a join.
+     * [DialogTextFormatter.format] is applied to each button label so `{#color}text{/}` tags
+     * render correctly (Issue 3b fix). TextSpans is set on the TextButton node after creation.
+     *
+     * Index convention: `clickableIndex` counts ALL [Clickable] segments (LINK and COMMAND)
+     * in document order. Both [handleClickableConfirm] and [handleClickableLinkOpen] use the
+     * same counter when resolving the clicked segment server-side via re-parse.
      */
     private fun renderDialogContent(
         commandBuilder: UICommandBuilder,
@@ -228,59 +236,86 @@ class NPCDialogViewPage(
             return
         }
 
-        // Segment-based path: hide the plain label, populate the clickable container
+        // Segment-based path: hide the plain label, populate the inline clickable container.
+        // #ClickableElements uses LayoutMode: Left so segments flow horizontally without
+        // forced line breaks between each node (Issue 3a fix — see NPCDialog_Dialog.ui).
         commandBuilder.set("#DialogContent.Visible", false)
         commandBuilder.set("#ClickableElements.Visible", true)
         commandBuilder.clear("#ClickableElements")
 
         var segmentIndex = 0
         var clickableIndex = 0
+
+        // Accumulate adjacent PlainText segments so they are joined into a single Label
+        // (avoids inline breaks between text runs that had no clickables between them).
+        val plainBuffer = mutableListOf<Message>()
+
+        fun flushPlainBuffer() {
+            if (plainBuffer.isEmpty()) return
+            val plainId = "PlainTextSeg$segmentIndex"
+            commandBuilder.appendInline(
+                "#ClickableElements",
+                "Label #$plainId { Style: (TextColor: #ffffff(1), FontSize: 14, Wrap: true); }"
+            )
+            val joined = if (plainBuffer.size == 1) plainBuffer[0]
+                         else Message.join(*plainBuffer.toTypedArray())
+            commandBuilder.set("#ClickableElements #$plainId.TextSpans", joined)
+            plainBuffer.clear()
+            segmentIndex++
+        }
+
         for (segment in segments) {
             when (segment) {
                 is PlainText -> {
-                    val plainId = "PlainTextSeg$segmentIndex"
-                    commandBuilder.appendInline(
-                        "#ClickableElements",
-                        "Label #$plainId { Style: (TextColor: #ffffff(1), FontSize: 14, Wrap: true); }"
-                    )
-                    commandBuilder.set(
-                        "#ClickableElements #$plainId.TextSpans",
-                        DialogTextFormatter.format(segment.text)
-                    )
-                    segmentIndex++
+                    // Accumulate; flush when a clickable or end-of-list is reached
+                    plainBuffer.add(DialogTextFormatter.format(segment.text))
                 }
                 is Clickable -> {
-                    val escapedLabel = segment.label.replace("\\", "\\\\").replace("\"", "\\\"")
+                    // Flush any buffered plain text before the clickable node
+                    flushPlainBuffer()
+
                     when (segment.kind) {
                         ClickableKind.LINK -> {
-                            // Pitfall 1: each LINK in its own Label node — no mixed join
+                            // A1 fallback: render LINK as a TextButton that fires clickableLinkOpen.
+                            // The server re-parses the page content and resolves the URL by index,
+                            // then sends the URL to the player as a chat message (no client URL-open
+                            // API was found in the Hytale server surface — grep returned no results).
                             commandBuilder.appendInline(
                                 "#ClickableElements",
-                                "Label #ClickableLink$segmentIndex { " +
-                                "Style: (TextColor: #aaddff(1), FontSize: 14); " +
-                                "Anchor: (Height: 22); Padding: (Bottom: 2); }"
+                                "TextButton #ClickableLink$segmentIndex { Text: \"\"; Anchor: (Height: 24); " +
+                                "Style: (Default: (Background: (Color: #1a2a4a(1)), LabelStyle: (TextColor: #aaddff(1))), " +
+                                "Hovered: (Background: (Color: #2a3a6a(1)), LabelStyle: (TextColor: #cceeFF(1)))); }"
                             )
+                            // Apply {#color}...{/} formatting to the label text (Issue 3b fix)
                             commandBuilder.set(
                                 "#ClickableElements #ClickableLink$segmentIndex.TextSpans",
-                                Message.raw(segment.label)
-                                    .color("#aaddff")
-                                    .link(segment.target)
+                                DialogTextFormatter.format(segment.label)
                             )
+                            eventBuilder.addEventBinding(
+                                CustomUIEventBindingType.Activating,
+                                "#ClickableLink$segmentIndex",
+                                EventData.of("Action", "clickableLinkOpen").append("ClickableIndex", clickableIndex.toString()),
+                                false
+                            )
+                            clickableIndex++
                         }
                         ClickableKind.COMMAND -> {
                             commandBuilder.appendInline(
                                 "#ClickableElements",
-                                "Group #ClickableCmdGroup$segmentIndex { " +
-                                "LayoutMode: Left; Anchor: (Height: 26); Padding: (Bottom: 2); " +
-                                "TextButton #ClickableCmd$segmentIndex { Text: \"$escapedLabel\"; Anchor: (Height: 24); " +
+                                "TextButton #ClickableCmd$segmentIndex { Text: \"\"; Anchor: (Height: 24); " +
                                 "Style: (Default: (Background: (Color: #2a4a2a(1)), LabelStyle: (TextColor: #aaffaa(1))), " +
-                                "Hovered: (Background: (Color: #3a6a3a(1)), LabelStyle: (TextColor: #ccffcc(1)))); } }"
+                                "Hovered: (Background: (Color: #3a6a3a(1)), LabelStyle: (TextColor: #ccffcc(1)))); }"
                             )
-                            // ClickableIndex is the 0-based index among Clickable-only segments
-                            // (Task 3's handleClickableConfirm uses the same convention)
+                            // Apply {#color}...{/} formatting to the label text (Issue 3b fix)
+                            commandBuilder.set(
+                                "#ClickableElements #ClickableCmd$segmentIndex.TextSpans",
+                                DialogTextFormatter.format(segment.label)
+                            )
+                            // ClickableIndex is the 0-based index among ALL Clickable segments
+                            // in document order (both LINK and COMMAND share this counter).
                             eventBuilder.addEventBinding(
                                 CustomUIEventBindingType.Activating,
-                                "#ClickableCmdGroup$segmentIndex #ClickableCmd$segmentIndex",
+                                "#ClickableCmd$segmentIndex",
                                 EventData.of("Action", "clickableConfirm").append("ClickableIndex", clickableIndex.toString()),
                                 false
                             )
@@ -291,6 +326,8 @@ class NPCDialogViewPage(
                 }
             }
         }
+        // Flush any remaining plain text after the last segment
+        flushPlainBuffer()
     }
 
     private fun buildNormalPage(npc: NPC, commandBuilder: UICommandBuilder, eventBuilder: UIEventBuilder) {
@@ -408,6 +445,7 @@ class NPCDialogViewPage(
                 "custom1" -> handleCustomButton1(player, store)
                 "custom2" -> handleCustomButton2(player, store)
                 "clickableConfirm" -> handleClickableConfirm(player, data, ref, store)
+                "clickableLinkOpen" -> handleClickableLinkOpen(player, data)
             }
         } finally {
             processingEvent = false
@@ -523,9 +561,10 @@ class NPCDialogViewPage(
      * A forged or stale index that does not resolve to a [ClickableKind.COMMAND] segment
      * returns silently — no command is executed.
      *
-     * Index convention: [ClickableIndex] is the 0-based index among [Clickable]-only segments,
-     * matching exactly the `clickableIndex` counter used in [renderDialogContent]'s COMMAND
-     * branch. (Task 1 binding and Task 3 lookup share this convention.)
+     * Index convention: [ClickableIndex] is the 0-based index among ALL [Clickable] segments
+     * in document order (both LINK and COMMAND share the `clickableIndex` counter in
+     * [renderDialogContent]). The guard `segment.kind != COMMAND` ensures only COMMAND
+     * segments proceed to the confirm modal.
      */
     private fun handleClickableConfirm(
         player: Player,
@@ -541,10 +580,41 @@ class NPCDialogViewPage(
         val clickableSegments = DialogMarkdownParser.parse(page.content)
             .filterIsInstance<Clickable>()
         val segment = clickableSegments.getOrNull(index) ?: return
-        // Guard: only open the confirm modal for COMMAND segments (T-06-03, LINK is client-handled)
+        // Guard: only open the confirm modal for COMMAND segments (T-06-03)
         if (segment.kind != ClickableKind.COMMAND) return
         val confirmPage = NPCDialogCommandConfirmPage(playerRef, plugin, segment.target)
         player.pageManager.openCustomPage(ref, store, confirmPage)
+    }
+
+    /**
+     * Handles the `clickableLinkOpen` action emitted when a player clicks a LINK-type
+     * clickable element rendered by [renderDialogContent].
+     *
+     * The Hytale server API does not expose a `player.openUrl(url)` method in the current
+     * surface (no URL-open calls found in the codebase — A1 fallback applied). Instead the
+     * resolved URL is sent to the player as a chat message so they can open it manually.
+     *
+     * Index convention is identical to [handleClickableConfirm]: [ClickableIndex] is the
+     * 0-based position among ALL [Clickable] segments in document order. The guard
+     * `segment.kind != LINK` ensures only LINK segments are handled here.
+     */
+    private fun handleClickableLinkOpen(player: Player, data: DialogPageData) {
+        val index = data.ClickableIndex?.toIntOrNull() ?: return
+        val npc = plugin.getNPCManager()?.getNPC(npcId) ?: return
+        val capturedPageId = currentPageId ?: return
+        val page = npc.getPage(capturedPageId) ?: return
+        // Re-parse fresh (Pitfall 4 — same rationale as handleClickableConfirm)
+        val clickableSegments = DialogMarkdownParser.parse(page.content)
+            .filterIsInstance<Clickable>()
+        val segment = clickableSegments.getOrNull(index) ?: return
+        if (segment.kind != ClickableKind.LINK) return
+        // Send the URL to the player as a chat message (no server-side URL-open API available)
+        playerRef.sendMessage(
+            Message.join(
+                Message.raw("Link: ").color("#aaddff"),
+                Message.raw(segment.target).color("#ffffff")
+            )
+        )
     }
 
     private fun handleNext(player: Player, store: Store<EntityStore>) {
