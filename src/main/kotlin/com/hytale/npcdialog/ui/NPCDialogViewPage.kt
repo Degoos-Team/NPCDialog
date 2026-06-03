@@ -39,6 +39,7 @@ class NPCDialogViewPage(
 ) : InteractiveCustomUIPage<DialogPageData>(playerRef, CustomPageLifetime.CanDismiss, DialogPageData.CODEC) {
 
     private var currentPageId: UUID? = null
+    private var processingEvent = false
 
     companion object {
         private val REQUIREMENT_PAGE_ID = UUID(0L, 0L)
@@ -294,17 +295,23 @@ class NPCDialogViewPage(
     }
 
     override fun handleDataEvent(ref: Ref<EntityStore>, store: Store<EntityStore>, data: DialogPageData) {
-        super.handleDataEvent(ref, store, data)
-        val player = store.getComponent(ref, Player.getComponentType()) as? Player ?: return
-        if (data.Action == null) return
+        if (processingEvent) return
+        processingEvent = true
+        try {
+            super.handleDataEvent(ref, store, data)
+            val player = store.getComponent(ref, Player.getComponentType()) as? Player ?: return
+            if (data.Action == null) return
 
-        when (data.Action) {
-            "answer" -> handleAnswer(player, data, store)
-            "next" -> handleNext(player, store)
-            "previous" -> handlePrevious(player)
-            "close" -> handleClose(player, store)
-            "custom1" -> handleCustomButton1(player, store)
-            "custom2" -> handleCustomButton2(player, store)
+            when (data.Action) {
+                "answer" -> handleAnswer(player, data, store)
+                "next" -> handleNext(player, store)
+                "previous" -> handlePrevious(player)
+                "close" -> handleClose(player, store)
+                "custom1" -> handleCustomButton1(player, store)
+                "custom2" -> handleCustomButton2(player, store)
+            }
+        } finally {
+            processingEvent = false
         }
     }
 
