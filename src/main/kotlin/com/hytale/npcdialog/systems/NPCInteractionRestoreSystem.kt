@@ -57,16 +57,6 @@ class NPCInteractionRestoreSystem(private val plugin: NPCDialogPlugin) : RefSyst
                 commandBuffer.putComponent(ref, Interactions.getComponentType(), interactions)
             }
 
-            for (interactionType in InteractionType.values()) {
-                val existingId = interactions.getInteractionId(interactionType)
-                if (existingId != null && existingId != "NPCDialog") {
-                    // Clear the interaction ID — Java API accepts null for clearing;
-                    // use interop-safe cast to pass null through the platform type boundary
-                    val emptyInteractionId: String? = null
-                    interactions.setInteractionId(interactionType, emptyInteractionId as String)
-                }
-            }
-
             val rootInteractionId = "NPCDialog"
             interactions.setInteractionId(InteractionType.Use, rootInteractionId)
 
