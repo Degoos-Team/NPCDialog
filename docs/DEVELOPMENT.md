@@ -678,6 +678,81 @@ All classes are Kotlin but interoperate fully with Hytale's Java APIs:
 - Requirement checks are evaluated per button click
 - Reward application is synchronous
 
+## Clickable Dialog Content
+
+NPC dialog pages support inline clickable elements — URL links and player-executable commands —
+authored directly in the existing dialog page content field. There is **no separate control,
+toolbar, or CRUD form** for clickable elements (D-06, D-10): admins type the markdown syntax
+directly into the same text field they have always used. The admin UI is otherwise unchanged.
+
+### Syntax
+
+Two forms are supported:
+
+| Form | Example | Description |
+|------|---------|-------------|
+| `[label](target)` | `[Our wiki](https://example.com)` | Labeled clickable — the text inside `[…]` is the visible label; the value inside `(…)` is the target |
+| `<target>` | `<https://example.com>` | Auto-link — the target is also used as the visible label |
+
+The raw delimiter characters (`[`, `]`, `(`, `)`, `<`, `>`) are **never shown to the player**.
+Only the label text is rendered as a styled clickable span.
+
+If the label inside `[…]` is blank (e.g. `[](https://x.com)`), the target is used as the
+visible label automatically.
+
+### Classification: LINK vs COMMAND (D-09)
+
+The type of clickable element is determined entirely by the first character of the target
+value (after trimming whitespace):
+
+| Target starts with | Kind | Behavior |
+|--------------------|------|----------|
+| `/` | **COMMAND** | Opens a confirmation modal showing the command text; on Confirm the command runs as the clicking player; on Cancel the dialog view stays open with no side effects |
+| Anything else | **LINK** | Opens Hytale's built-in URL confirmation modal |
+
+**LINK examples:**
+
+```
+[Our wiki](https://example.com)          → LINK — opens URL modal
+<https://example.com>                    → LINK — auto-link, same behavior
+[Our wiki](https://example.com/a/b/c)   → LINK — full URL works
+```
+
+**COMMAND examples:**
+
+```
+[Heal me](/heal {player})     → COMMAND — runs /heal {player} as the player
+[Go to spawn](/spawn)         → COMMAND — runs /spawn
+</spawn>                      → COMMAND — auto-link, same detection rule
+<  /warp town  >              → COMMAND — leading / after trim drives detection
+```
+
+### No Model Change and No Migration
+
+Clickable elements are encoded inside the existing `DialogPage.content` field as plain text.
+No new field has been added to `DialogPage`, no serialization change has been made, and no
+data migration is required. Existing NPC dialog pages load and render correctly without any
+modification — plain text pages produce no clickable segments.
+
+### Parsing
+
+`DialogMarkdownParser.parse(content)` (in package `com.hytale.npcdialog.util`) is the single
+source of truth for the syntax. It returns an ordered list of `DialogSegment` values
+(`PlainText` or `Clickable`) consumed by the player-view renderer at display time. Parsing is
+performed at render time — the stored text remains the raw markdown string (D-11).
+
+Malformed or unterminated syntax (e.g. `[label](no-close` or `<unclosed`) is emitted as
+literal plain text and never causes an exception.
+
+### Deferred Features
+
+The following are explicitly **out of scope** for this phase and have not been implemented:
+
+- Rich text formatting (bold, italic) inside clickable labels
+- Per-element permission checks
+- Insert-link toolbar or visual markdown assistant in the admin UI
+- Pre-processing or validation of markdown at save time
+
 ## Related Documentation
 
 - **Architecture:** `docs/ARCHITECTURE.md` — Component design and data flow
@@ -686,6 +761,6 @@ All classes are Kotlin but interoperate fully with Hytale's Java APIs:
 
 ---
 
-**Last Updated:** 2026-06-03  
+**Last Updated:** 2026-06-04  
 **Version:** 1.3.0  
 **Language:** Kotlin 2.1.21 (JVM 25)
