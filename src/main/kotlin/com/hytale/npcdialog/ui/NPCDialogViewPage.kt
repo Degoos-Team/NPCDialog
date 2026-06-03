@@ -407,6 +407,7 @@ class NPCDialogViewPage(
                 "close" -> handleClose(player, store)
                 "custom1" -> handleCustomButton1(player, store)
                 "custom2" -> handleCustomButton2(player, store)
+                "clickableConfirm" -> handleClickableConfirm(player, data, ref, store)
             }
         } finally {
             processingEvent = false
@@ -510,6 +511,40 @@ class NPCDialogViewPage(
 
     private fun executeCommandDeferred(player: Player, command: String, store: Store<EntityStore>) {
         executeDialogCommandDeferred(plugin, player, playerRef, command, store)
+    }
+
+    /**
+     * Handles the `clickableConfirm` action emitted when a player clicks a COMMAND-type
+     * clickable element rendered by [renderDialogContent].
+     *
+     * Security note (T-06-03): the command string is never taken from the client payload.
+     * Instead, [data.ClickableIndex] is used only to look up the clicked element by re-parsing
+     * the current page's content fresh via [DialogMarkdownParser] (Pitfall 4: no stale cache).
+     * A forged or stale index that does not resolve to a [ClickableKind.COMMAND] segment
+     * returns silently — no command is executed.
+     *
+     * Index convention: [ClickableIndex] is the 0-based index among [Clickable]-only segments,
+     * matching exactly the `clickableIndex` counter used in [renderDialogContent]'s COMMAND
+     * branch. (Task 1 binding and Task 3 lookup share this convention.)
+     */
+    private fun handleClickableConfirm(
+        player: Player,
+        data: DialogPageData,
+        ref: Ref<EntityStore>,
+        store: Store<EntityStore>
+    ) {
+        val index = data.ClickableIndex?.toIntOrNull() ?: return
+        val npc = plugin.getNPCManager()?.getNPC(npcId) ?: return
+        val capturedPageId = currentPageId ?: return
+        val page = npc.getPage(capturedPageId) ?: return
+        // Re-parse fresh to avoid index drift (Pitfall 4); never use a cached segment list
+        val clickableSegments = DialogMarkdownParser.parse(page.content)
+            .filterIsInstance<Clickable>()
+        val segment = clickableSegments.getOrNull(index) ?: return
+        // Guard: only open the confirm modal for COMMAND segments (T-06-03, LINK is client-handled)
+        if (segment.kind != ClickableKind.COMMAND) return
+        val confirmPage = NPCDialogCommandConfirmPage(playerRef, plugin, segment.target)
+        player.pageManager.openCustomPage(ref, store, confirmPage)
     }
 
     private fun handleNext(player: Player, store: Store<EntityStore>) {
