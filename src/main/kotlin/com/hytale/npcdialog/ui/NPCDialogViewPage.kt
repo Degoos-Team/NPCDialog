@@ -240,7 +240,8 @@ class NPCDialogViewPage(
         commandBuilder.clear("#ClickableElements")
 
         // One LayoutMode:Left row per newline inside the LayoutMode:Top #ClickableElements group.
-        // LINK segments join plain text via Message.raw(label).link(url) — client-handled URL modal.
+        // LINK segments join plain text via DialogTextFormatter.format(label).link(url) —
+        // format() processes {#color}...{/} tags in the label; .link() makes the client open the URL modal.
         // COMMAND segments are the only ones that need TextButtons + server event bindings.
         // commandIndex counts only COMMAND segments; handleClickableConfirm resolves by COMMAND-only index.
         val lines = content.split("\n")
@@ -265,7 +266,7 @@ class NPCDialogViewPage(
                 val parts = lineSegments.map { seg ->
                     when (seg) {
                         is PlainText -> DialogTextFormatter.format(seg.text)
-                        is Clickable -> Message.raw(seg.label).link(seg.target)
+                        is Clickable -> DialogTextFormatter.format(seg.label).link(seg.target)
                     }
                 }
                 val joined = if (parts.size == 1) parts[0] else Message.join(*parts.toTypedArray())
@@ -285,7 +286,7 @@ class NPCDialogViewPage(
                     when {
                         seg is PlainText -> textRuns.add(DialogTextFormatter.format(seg.text))
                         seg is Clickable && seg.kind == ClickableKind.LINK ->
-                            textRuns.add(Message.raw(seg.label).link(seg.target))
+                            textRuns.add(DialogTextFormatter.format(seg.label).link(seg.target))
                         seg is Clickable && seg.kind == ClickableKind.COMMAND -> {
                             if (textRuns.isNotEmpty()) {
                                 childDefs.append("Label #${lineId}T$textNodeIdx { Style: (TextColor: #ffffff(1), FontSize: 14); } ")
@@ -315,7 +316,7 @@ class NPCDialogViewPage(
                     when {
                         seg is PlainText -> textRuns.add(DialogTextFormatter.format(seg.text))
                         seg is Clickable && seg.kind == ClickableKind.LINK ->
-                            textRuns.add(Message.raw(seg.label).link(seg.target))
+                            textRuns.add(DialogTextFormatter.format(seg.label).link(seg.target))
                         seg is Clickable && seg.kind == ClickableKind.COMMAND -> {
                             if (textRuns.isNotEmpty()) {
                                 val joined = if (textRuns.size == 1) textRuns[0]
@@ -602,7 +603,10 @@ class NPCDialogViewPage(
             .filter { it.kind == ClickableKind.COMMAND }
         val segment = commandSegments.getOrNull(index) ?: return
         val target = segment.target
-        val confirmPage = NPCDialogCommandConfirmPage(playerRef, segment.label) {
+        // Use the markdown title as the confirmation message when provided;
+        // fall back to the visible label so the player always sees something meaningful.
+        val confirmMessage = segment.title ?: segment.label
+        val confirmPage = NPCDialogCommandConfirmPage(playerRef, confirmMessage) {
             executeCommandDeferred(player, target, store)
         }
         player.pageManager.openCustomPage(ref, store, confirmPage)

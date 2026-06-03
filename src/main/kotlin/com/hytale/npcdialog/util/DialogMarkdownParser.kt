@@ -8,6 +8,7 @@ import java.util.regex.Pattern
  *
  * Supported syntaxes (D-01, D-02):
  *   - `[label](target)` — labeled clickable element
+ *   - `[label](target "title")` or `[label](target 'title')` — labeled clickable with confirmation title
  *   - `<target>`        — auto-link where the trimmed target is also the visible label
  *
  * Classification rule (D-09):
@@ -24,16 +25,37 @@ object DialogMarkdownParser {
 
     /**
      * Combined pattern matching two alternatives in a single left-to-right scan:
-     *   Group 1: label text   (labeled form `[label](target)`)
-     *   Group 2: target text  (labeled form `[label](target)`)
-     *   Group 3: target text  (auto-link form `<target>`)
+     *   Group 1: label text    (labeled form)
+     *   Group 2: full parens content — target + optional title (labeled form)
+     *   Group 3: target text   (auto-link form `<target>`)
      *
-     * The labeled form uses `[^\]]*` and `[^)]*` so unterminated delimiters never match
-     * and fall through as literal text (T-06-01: no backtracking explosion).
+     * Title is extracted from group 2 via [splitTargetTitle] after the match.
+     * The labeled form uses `[^\]]*` so unterminated delimiters fall through as
+     * literal text (T-06-01: no backtracking explosion).
      */
     private val CLICKABLE_PATTERN: Pattern = Pattern.compile(
         "\\[([^\\]]*)]\\(([^)]*)\\)|<([^>]+)>"
     )
+
+    /** Trailing `"title"` or `'title'` separated from the target by whitespace. */
+    private val TITLE_SUFFIX: Pattern = Pattern.compile(
+        """^(.*?)\s+"([^"]*)"\s*$|^(.*?)\s+'([^']*)'\s*$"""
+    )
+
+    /**
+     * Splits the raw parentheses content (target + optional quoted title) into its parts.
+     * Returns `Pair(trimmedTarget, title?)` where title is null when absent.
+     */
+    private fun splitTargetTitle(raw: String): Pair<String, String?> {
+        val m = TITLE_SUFFIX.matcher(raw.trim())
+        return if (m.matches()) {
+            val target = (m.group(1) ?: m.group(3) ?: "").trim()
+            val title  = (m.group(2) ?: m.group(4) ?: "").takeIf { it.isNotEmpty() }
+            Pair(target, title)
+        } else {
+            Pair(raw.trim(), null)
+        }
+    }
 
     /**
      * Parses [content] into an ordered list of [DialogSegment] values.
@@ -66,14 +88,14 @@ object DialogMarkdownParser {
             val autoTarget = matcher.group(3)     // auto-link target; null if labeled form matched
 
             val segment = if (labeledTarget != null) {
-                // Labeled form: [label](target)
+                // Labeled form: [label](target) or [label](target "title")
                 val rawLabel = matcher.group(1) ?: ""
-                val trimmedTarget = labeledTarget.trim()
+                val (trimmedTarget, title) = splitTargetTitle(labeledTarget)
                 val visibleLabel = rawLabel.ifBlank { trimmedTarget }
                 val kind = if (trimmedTarget.startsWith("/")) ClickableKind.COMMAND else ClickableKind.LINK
-                Clickable(label = visibleLabel, target = trimmedTarget, kind = kind)
+                Clickable(label = visibleLabel, target = trimmedTarget, kind = kind, title = title)
             } else {
-                // Auto-link form: <target>
+                // Auto-link form: <target> — no title support
                 val trimmedTarget = (autoTarget ?: "").trim()
                 val kind = if (trimmedTarget.startsWith("/")) ClickableKind.COMMAND else ClickableKind.LINK
                 Clickable(label = trimmedTarget, target = trimmedTarget, kind = kind)
@@ -109,13 +131,17 @@ sealed class DialogSegment
 data class PlainText(val text: String) : DialogSegment()
 
 /**
- * A clickable span carrying the visible [label], the resolved [target], and the
- * [kind] that determines how clicking is handled in the player view (plan 06-02).
+ * A clickable span carrying the visible [label], the resolved [target], the
+ * [kind] that determines how clicking is handled in the player view (plan 06-02),
+ * and an optional [title] extracted from `[label](target "title")` syntax.
+ * For COMMAND segments the title is used as the confirmation modal message;
+ * for LINK segments it is currently unused.
  */
 data class Clickable(
     val label: String,
     val target: String,
-    val kind: ClickableKind
+    val kind: ClickableKind,
+    val title: String? = null
 ) : DialogSegment()
 
 /** Distinguishes how a [Clickable] segment is handled when the player clicks it (D-09). */
