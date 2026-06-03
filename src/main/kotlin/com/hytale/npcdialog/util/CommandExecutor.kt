@@ -46,7 +46,12 @@ fun executeDialogCommand(
             plugin.logger.at(Level.WARNING).log("Player name is empty, cannot replace selectors")
             return
         }
-        var processedCommand = command.replace("{player}", playerName)
+        // Strip the leading '/' if present — Hytale's CommandManager.handleCommand expects
+        // commands without the slash prefix (e.g. "warp lobby" not "/warp lobby").
+        // Clickable COMMAND targets always start with '/' by definition (D-09), so this fix
+        // ensures they execute correctly. Button commands stored without '/' are unaffected.
+        val rawCommand = command.trimStart().let { if (it.startsWith("/")) it.substring(1) else it }
+        var processedCommand = rawCommand.replace("{player}", playerName)
         val baseCommand = processedCommand.trim().split("\\s+".toRegex())[0].lowercase()
         val consoleCommandsConfig = plugin.getConsoleCommandsConfig()
         val shouldExecuteAsConsole = consoleCommandsConfig != null &&
