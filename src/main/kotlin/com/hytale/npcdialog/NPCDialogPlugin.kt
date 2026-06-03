@@ -75,7 +75,7 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
             getEntityStoreRegistry().registerSystem(NPCEntityProtectionSystem(this) as com.hypixel.hytale.component.system.ISystem<com.hypixel.hytale.server.core.universe.world.storage.EntityStore>)
             val universe = Universe.get()
             if (universe != null) {
-                val universeReady: CompletableFuture<Void> = universe.getUniverseReady()
+                val universeReady: CompletableFuture<Void>? = universe.getUniverseReady()
                 if (universeReady != null) {
                     universeReady.thenRun {
                         try {
@@ -100,8 +100,9 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
             }
 
             getCommandRegistry().registerCommand(NPCDialogCommand(this))
-            OpenCustomUIInteraction.registerCustomPageSupplier(this, NPCDialogInteractionSupplier::class.java, "NPCDialog", NPCDialogInteractionSupplier(this))
-            registerNPCDialogInteraction()
+            val supplier = NPCDialogInteractionSupplier(this)
+            OpenCustomUIInteraction.registerCustomPageSupplier(this, NPCDialogInteractionSupplier::class.java, "NPCDialog_OpenUI", supplier)
+            registerNPCDialogInteraction(supplier)
             getLogger().at(Level.INFO).log("NPC Dialog plugin initialized successfully!")
         } catch (e: Exception) {
             (getLogger().at(Level.SEVERE).withCause(e) as HytaleLogger.Api).log("Failed to initialize NPC Dialog plugin!")
@@ -373,7 +374,7 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
 
     fun getRegisteredRewardIds(): Set<String> = HashSet(rewardProviders.keys)
 
-    private fun registerNPCDialogInteraction() {
+    private fun registerNPCDialogInteraction(supplier: NPCDialogInteractionSupplier) {
         try {
             val interaction = OpenCustomUIInteraction()
 
@@ -384,6 +385,9 @@ class NPCDialogPlugin(init: JavaPluginInit) : JavaPlugin(init) {
                 val dataField: Field = Interaction::class.java.getDeclaredField("data")
                 dataField.isAccessible = true
                 dataField.set(interaction, AssetExtraInfo.Data(Interaction::class.java, "NPCDialog_OpenUI", null as String?))
+                val supplierField: Field = OpenCustomUIInteraction::class.java.getDeclaredField("customPageSupplier")
+                supplierField.isAccessible = true
+                supplierField.set(interaction, supplier)
             } catch (var4: Exception) {
                 (getLogger().at(Level.WARNING).withCause(var4) as HytaleLogger.Api).log("Failed to set interaction ID via reflection")
             }
