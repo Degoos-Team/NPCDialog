@@ -5,47 +5,40 @@ $C.@PageOverlay {}
 $C.@Container {
   Anchor: (Width: 600, Height: 600);
 
-  #Content {
-    LayoutMode: Top;
-    Padding: (Left: 20, Right: 20, Top: 20, Bottom: 20);
-
-    // NPC Name - Centered
+  #Title {
     Group {
-      LayoutMode: Left;
-      Anchor: (Height: 30);
-      Padding: (Bottom: 10);
-      
-      Label {FlexWeight: 1;} // Spacer left
-      
       Label #NPCName {
         Text: "NPC Name";
         Style: (
           TextColor: #ffd700(1),
-          FontSize: 18,
-          RenderBold: true
-        );
-      }
-      
-      Label {FlexWeight: 1;} // Spacer right
-    }
-
-    // Dialog Title - Centered
-    Group {
-      LayoutMode: Left;
-      Anchor: (Height: 30);
-      Padding: (Bottom: 10);
-      
-      Label {FlexWeight: 1;} // Spacer left
-      
-      Label #DialogTitle {
-        Text: "Dialog Title";
-        Style: (
-          TextColor: #ffffff(1),
           FontSize: 16,
           RenderBold: true
         );
       }
-      
+    }
+  }
+
+  #Content {
+    LayoutMode: Top;
+    Padding: (Left: 20, Right: 20, Top: 10, Bottom: 20);
+
+    // Dialog Title - Centered
+    Group {
+      LayoutMode: Left;
+      Anchor: (Height: 26);
+      Padding: (Bottom: 8);
+
+      Label {FlexWeight: 1;} // Spacer left
+
+      Label #DialogTitle {
+        Text: "Dialog Title";
+        Style: (
+          TextColor: #ffffff(1),
+          FontSize: 15,
+          RenderBold: true
+        );
+      }
+
       Label {FlexWeight: 1;} // Spacer right
     }
 
@@ -54,7 +47,7 @@ $C.@Container {
       LayoutMode: TopScrolling;
       FlexWeight: 1;
       ScrollbarStyle: $C.@DefaultScrollbarStyle;
-      Padding: (Top: 10, Bottom: 10);
+      Padding: (Top: 8, Bottom: 10);
 
       Label #DialogContent {
         Text: "Dialog content goes here...";
@@ -68,8 +61,6 @@ $C.@Container {
       // Container for clickable segment rendering (LINK buttons + COMMAND buttons + plain-text Labels).
       // Populated dynamically via appendInline when the page content contains markdown syntax.
       // Hidden when plain-text-only content is rendered via #DialogContent.
-      // LayoutMode: Left allows segments to flow inline (horizontally) without forced line breaks
-      // between each node — fixes Issue 3a where each segment appeared on its own row.
       Group #ClickableElements {
         LayoutMode: Top;
         Visible: false;
@@ -148,7 +139,7 @@ $C.@Container {
       }
     }
 
-    // Custom Buttons - Above navigation buttons (aligned like Next and Close when only 2 buttons visible)
+    // Custom Buttons
     Group {
       LayoutMode: Left;
       Anchor: (Height: 40);
