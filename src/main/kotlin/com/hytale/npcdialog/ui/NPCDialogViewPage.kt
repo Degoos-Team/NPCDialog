@@ -240,12 +240,14 @@ class NPCDialogViewPage(
         commandBuilder.clear("#ClickableElements")
 
         // One LayoutMode:Left row per newline inside the LayoutMode:Top #ClickableElements group.
-        // LINK segments join plain text via DialogTextFormatter.format(label).link(url) —
-        // format() processes {#color}...{/} tags in the label; .link() makes the client open the URL modal.
-        // COMMAND segments are the only ones that need TextButtons + server event bindings.
-        // commandIndex counts only COMMAND segments; handleClickableConfirm resolves by COMMAND-only index.
+        // Both LINK and COMMAND segments become TextButtons — Message.link() corrupts TextSpans rendering,
+        // so all interactivity is driven by server events.
+        // linkIndex counts only LINK segments; commandIndex counts only COMMAND segments.
+        // commandBuilder.set(path.TextSpans, message) works on inline-created nodes (confirmed by
+        // pure-text lines rendering correctly), so TextSpans are set in a second pass after appendInline.
         val lines = content.split("\n")
         var lineIndex = 0
+        var linkIndex = 0
         var commandIndex = 0
 
         for (line in lines) {
@@ -259,94 +261,97 @@ class NPCDialogViewPage(
                 continue
             }
 
-            val lineHasCommand = lineSegments.any { it is Clickable && it.kind == ClickableKind.COMMAND }
+            // First pass: build the inline child-node definitions.
+            // Adjacent PlainText segments are collapsed into one Label node.
+            // LINK → blue TextButton; COMMAND → green TextButton.
+            // Text is left empty here; TextSpans are set in the second pass via commandBuilder.set().
+            val childDefs = StringBuilder()
+            var textNodeIdx = 0
+            var linkNodeIdx = 0
+            var cmdNodeIdx = 0
+            var pendingText = false
 
-            if (!lineHasCommand) {
-                // Plain text and links only — one Label with Message.join().
-                val parts = lineSegments.map { seg ->
-                    when (seg) {
-                        is PlainText -> DialogTextFormatter.format(seg.text)
-                        is Clickable -> DialogTextFormatter.format(seg.label).link(seg.target)
+            for (seg in lineSegments) {
+                when (seg) {
+                    is PlainText -> if (!pendingText) {
+                        childDefs.append("Label #${lineId}P$textNodeIdx { Style: (TextColor: #ffffff(1), FontSize: 14); } ")
+                        pendingText = true
                     }
-                }
-                val joined = if (parts.size == 1) parts[0] else Message.join(*parts.toTypedArray())
-                commandBuilder.appendInline("#ClickableElements",
-                    "Group #$lineId { LayoutMode: Left; Anchor: (Height: 22); " +
-                    "Label #${lineId}Txt { Style: (TextColor: #ffffff(1), FontSize: 14); } }")
-                commandBuilder.set("#$lineId #${lineId}Txt.TextSpans", joined)
-            } else {
-                // Line has at least one COMMAND: build child nodes (Labels for text+link runs,
-                // TextButtons for commands), then set their properties in a second pass.
-                val childDefs = StringBuilder()
-                val textRuns = mutableListOf<Message>()   // accumulated text+link messages
-                var textNodeIdx = 0
-                var cmdNodeIdx = 0
-
-                for (seg in lineSegments) {
-                    when {
-                        seg is PlainText -> textRuns.add(DialogTextFormatter.format(seg.text))
-                        seg is Clickable && seg.kind == ClickableKind.LINK ->
-                            textRuns.add(DialogTextFormatter.format(seg.label).link(seg.target))
-                        seg is Clickable && seg.kind == ClickableKind.COMMAND -> {
-                            if (textRuns.isNotEmpty()) {
-                                childDefs.append("Label #${lineId}T$textNodeIdx { Style: (TextColor: #ffffff(1), FontSize: 14); } ")
-                                textNodeIdx++
-                                textRuns.clear()
-                            }
-                            childDefs.append(
-                                "TextButton #${lineId}C$cmdNodeIdx { Text: \"\"; Anchor: (Height: 20); " +
-                                "Style: (Default: (Background: (Color: #00000000), LabelStyle: (TextColor: #aaffaa(1), FontSize: 14)), " +
-                                "Hovered: (Background: (Color: #00000000), LabelStyle: (TextColor: #ccffcc(1), FontSize: 14))); } "
-                            )
-                            cmdNodeIdx++
+                    is Clickable -> {
+                        if (pendingText) { textNodeIdx++; pendingText = false }
+                        when (seg.kind) {
+                            ClickableKind.LINK ->
+                                childDefs.append(
+                                    "TextButton #${lineId}L$linkNodeIdx { Text: \"\"; Anchor: (Height: 20); " +
+                                    "Style: (Default: (Background: (Color: #00000000), LabelStyle: (TextColor: #aaddff(1), FontSize: 14)), " +
+                                    "Hovered: (Background: (Color: #00000000), LabelStyle: (TextColor: #cceeff(1), FontSize: 14))); } "
+                                ).also { linkNodeIdx++ }
+                            ClickableKind.COMMAND ->
+                                childDefs.append(
+                                    "TextButton #${lineId}C$cmdNodeIdx { Text: \"\"; Anchor: (Height: 20); " +
+                                    "Style: (Default: (Background: (Color: #00000000), LabelStyle: (TextColor: #aaffaa(1), FontSize: 14)), " +
+                                    "Hovered: (Background: (Color: #00000000), LabelStyle: (TextColor: #ccffcc(1), FontSize: 14))); } "
+                                ).also { cmdNodeIdx++ }
                         }
                     }
-                }
-                if (textRuns.isNotEmpty()) {
-                    childDefs.append("Label #${lineId}T$textNodeIdx { Style: (TextColor: #ffffff(1), FontSize: 14); } ")
-                }
-
-                commandBuilder.appendInline("#ClickableElements",
-                    "Group #$lineId { LayoutMode: Left; Anchor: (Height: 22); $childDefs}")
-
-                // Second pass: set TextSpans and bind events.
-                textRuns.clear()
-                textNodeIdx = 0; cmdNodeIdx = 0
-                for (seg in lineSegments) {
-                    when {
-                        seg is PlainText -> textRuns.add(DialogTextFormatter.format(seg.text))
-                        seg is Clickable && seg.kind == ClickableKind.LINK ->
-                            textRuns.add(DialogTextFormatter.format(seg.label).link(seg.target))
-                        seg is Clickable && seg.kind == ClickableKind.COMMAND -> {
-                            if (textRuns.isNotEmpty()) {
-                                val joined = if (textRuns.size == 1) textRuns[0]
-                                             else Message.join(*textRuns.toTypedArray())
-                                commandBuilder.set("#$lineId #${lineId}T$textNodeIdx.TextSpans", joined)
-                                textNodeIdx++
-                                textRuns.clear()
-                            }
-                            commandBuilder.set(
-                                "#$lineId #${lineId}C$cmdNodeIdx.TextSpans",
-                                DialogTextFormatter.format(seg.label)
-                            )
-                            eventBuilder.addEventBinding(
-                                CustomUIEventBindingType.Activating,
-                                "#$lineId #${lineId}C$cmdNodeIdx",
-                                EventData.of("Action", "clickableConfirm")
-                                    .append("ClickableIndex", commandIndex.toString()),
-                                false
-                            )
-                            cmdNodeIdx++
-                            commandIndex++
-                        }
-                    }
-                }
-                if (textRuns.isNotEmpty()) {
-                    val joined = if (textRuns.size == 1) textRuns[0]
-                                 else Message.join(*textRuns.toTypedArray())
-                    commandBuilder.set("#$lineId #${lineId}T$textNodeIdx.TextSpans", joined)
                 }
             }
+
+            commandBuilder.appendInline("#ClickableElements",
+                "Group #$lineId { LayoutMode: Left; Anchor: (Height: 22); $childDefs}")
+
+            // Second pass: set TextSpans and event bindings.
+            // Consecutive PlainText segments are joined into one Message before being set on the Label.
+            val textBuf = mutableListOf<Message>()
+            textNodeIdx = 0; linkNodeIdx = 0; cmdNodeIdx = 0
+
+            fun flushText() {
+                if (textBuf.isEmpty()) return
+                val joined = if (textBuf.size == 1) textBuf[0] else Message.join(*textBuf.toTypedArray())
+                commandBuilder.set("#$lineId #${lineId}P$textNodeIdx.TextSpans", joined)
+                textNodeIdx++
+                textBuf.clear()
+            }
+
+            for (seg in lineSegments) {
+                when (seg) {
+                    is PlainText -> textBuf.add(DialogTextFormatter.format(seg.text))
+                    is Clickable -> {
+                        flushText()
+                        when (seg.kind) {
+                            ClickableKind.LINK -> {
+                                commandBuilder.set(
+                                    "#$lineId #${lineId}L$linkNodeIdx.TextSpans",
+                                    DialogTextFormatter.format(seg.label)
+                                )
+                                eventBuilder.addEventBinding(
+                                    CustomUIEventBindingType.Activating,
+                                    "#$lineId #${lineId}L$linkNodeIdx",
+                                    EventData.of("Action", "clickableLinkOpen")
+                                        .append("ClickableIndex", linkIndex.toString()),
+                                    false
+                                )
+                                linkNodeIdx++; linkIndex++
+                            }
+                            ClickableKind.COMMAND -> {
+                                commandBuilder.set(
+                                    "#$lineId #${lineId}C$cmdNodeIdx.TextSpans",
+                                    DialogTextFormatter.format(seg.label)
+                                )
+                                eventBuilder.addEventBinding(
+                                    CustomUIEventBindingType.Activating,
+                                    "#$lineId #${lineId}C$cmdNodeIdx",
+                                    EventData.of("Action", "clickableConfirm")
+                                        .append("ClickableIndex", commandIndex.toString()),
+                                    false
+                                )
+                                cmdNodeIdx++; commandIndex++
+                            }
+                        }
+                    }
+                }
+            }
+            flushText()
             lineIndex++
         }
     }
@@ -466,6 +471,7 @@ class NPCDialogViewPage(
                 "custom1" -> handleCustomButton1(player, store)
                 "custom2" -> handleCustomButton2(player, store)
                 "clickableConfirm" -> handleClickableConfirm(player, data, ref, store)
+                "clickableLinkOpen" -> handleClickableLinkOpen(player, data)
             }
         } finally {
             processingEvent = false
@@ -610,6 +616,23 @@ class NPCDialogViewPage(
             executeCommandDeferred(player, target, store)
         }
         player.pageManager.openCustomPage(ref, store, confirmPage)
+    }
+
+    private fun handleClickableLinkOpen(player: Player, data: DialogPageData) {
+        val index = data.ClickableIndex?.toIntOrNull() ?: return
+        val npc = plugin.getNPCManager()?.getNPC(npcId) ?: return
+        val capturedPageId = currentPageId ?: return
+        val page = npc.getPage(capturedPageId) ?: return
+        val linkSegments = DialogMarkdownParser.parse(page.content)
+            .filterIsInstance<Clickable>()
+            .filter { it.kind == ClickableKind.LINK }
+        val segment = linkSegments.getOrNull(index) ?: return
+        playerRef.sendMessage(
+            Message.join(
+                Message.raw("Link: ").color("#aaddff"),
+                Message.raw(segment.target).color("#ffffff")
+            )
+        )
     }
 
     private fun handleNext(player: Player, store: Store<EntityStore>) {
