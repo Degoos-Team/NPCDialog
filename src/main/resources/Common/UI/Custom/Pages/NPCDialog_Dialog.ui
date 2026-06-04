@@ -7,13 +7,8 @@ $C.@Container {
 
   #Title {
     Group {
-      Label #NPCName {
-        Text: "NPC Name";
-        Style: (
-          TextColor: #ffd700(1),
-          FontSize: 16,
-          RenderBold: true
-        );
+      $C.@Title {
+        @Text = "NPC";
       }
     }
   }
@@ -21,6 +16,26 @@ $C.@Container {
   #Content {
     LayoutMode: Top;
     Padding: (Left: 20, Right: 20, Top: 10, Bottom: 20);
+
+    // NPC Name - Centered
+    Group {
+      LayoutMode: Left;
+      Anchor: (Height: 30);
+      Padding: (Bottom: 6);
+
+      Label {FlexWeight: 1;} // Spacer left
+
+      Label #NPCName {
+        Text: "NPC Name";
+        Style: (
+          TextColor: #ffd700(1),
+          FontSize: 18,
+          RenderBold: true
+        );
+      }
+
+      Label {FlexWeight: 1;} // Spacer right
+    }
 
     // Dialog Title - Centered
     Group {
@@ -58,16 +73,13 @@ $C.@Container {
         );
       }
 
-      // Container for clickable segment rendering (LINK buttons + COMMAND buttons + plain-text Labels).
-      // Populated dynamically via appendInline when the page content contains markdown syntax.
-      // Hidden when plain-text-only content is rendered via #DialogContent.
       Group #ClickableElements {
         LayoutMode: Top;
         Visible: false;
       }
     }
 
-    // Answer Buttons - height fits visible buttons only so dialog content can expand above
+    // Answer Buttons
     Group #AnswerButtons {
       LayoutMode: Top;
       Padding: (Top: 10);
@@ -160,7 +172,7 @@ $C.@Container {
       }
     }
 
-    // Navigation and Close Buttons - Fixed at bottom
+    // Navigation and Close Buttons
     Group {
       LayoutMode: Left;
       Anchor: (Height: 40);
