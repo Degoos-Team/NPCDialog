@@ -451,7 +451,7 @@ class NPCDialogViewPage(
             }
         } catch (_: Exception) {}
         val w: World? = world
-        HytaleServer.SCHEDULED_EXECUTOR.schedule({
+        HytaleServer.get().getTaskScheduler().schedule({
             if (w != null) {
                 w.execute { executeCommand(player, command) }
             } else {
