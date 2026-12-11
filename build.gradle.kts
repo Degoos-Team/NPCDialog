@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "com.hytale"
-version = "1.3.0"
+version = "1.3.2"
 
 val hytaleInstallationPath = providers.gradleProperty("hytale.path").get()
 val hytaleServerExecutablePath = "$hytaleInstallationPath/Server/HytaleServer.jar"
@@ -24,6 +24,6 @@ dependencies {
 
 tasks.shadowJar {
     archiveBaseName = "NPCDialog"
-    archiveVersion = "1.3.0"
+    archiveVersion = "1.3.2"
     archiveClassifier = ""
 }
