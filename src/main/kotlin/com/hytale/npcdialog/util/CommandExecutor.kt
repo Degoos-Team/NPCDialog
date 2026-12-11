@@ -109,7 +109,7 @@ fun executeDialogCommandDeferred(
         }
     } catch (_: Exception) {}
     val w: World? = world
-    HytaleServer.SCHEDULED_EXECUTOR.schedule({
+    HytaleServer.get().getTaskScheduler().schedule({
         if (w != null) {
             w.execute { executeDialogCommand(plugin, player, playerRef, command) }
         } else {
