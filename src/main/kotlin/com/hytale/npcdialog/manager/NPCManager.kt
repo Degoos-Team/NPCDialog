@@ -10,6 +10,8 @@ import com.hypixel.hytale.component.Ref
 import com.hypixel.hytale.component.Store
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore
 import com.hypixel.hytale.logger.HytaleLogger
+import com.hypixel.hytale.server.core.HytaleServer
+import java.util.concurrent.TimeUnit
 import com.hypixel.hytale.protocol.AnimationSlot
 import com.hypixel.hytale.protocol.InteractionType
 import com.hypixel.hytale.server.core.asset.type.model.config.Model
@@ -137,7 +139,8 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
             val animationToPlay = arrayOfNulls<String>(1)
             @Suppress("UNCHECKED_CAST")
             val animationRef = arrayOfNulls<Ref<EntityStore>>(1)
-            worldStore.forEachEntityParallel(UUIDComponent.getComponentType()) { index, archetypeChunk, commandBuffer ->
+            try {
+              worldStore.forEachEntityParallel(UUIDComponent.getComponentType()) { index, archetypeChunk, commandBuffer ->
                 val ref = (archetypeChunk as ArchetypeChunk).getReferenceTo(index)
                 val uuidComp = (commandBuffer as CommandBuffer).getComponent(ref, UUIDComponent.getComponentType()) as? UUIDComponent
                 if (uuidComp != null && ref.equals(validRef)) {
@@ -295,6 +298,14 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
                     }
                 }
             }
+            } catch (e: IllegalStateException) {
+                // The Store's ParallelTask is already running (another NPC setup is in flight).
+                // Retry this entity after a short delay so it still gets its interaction configured.
+                HytaleServer.SCHEDULED_EXECUTOR.schedule({
+                    addInteractionToEntity(validRef, world)
+                }, 200L, TimeUnit.MILLISECONDS)
+                return@execute
+            }
             if (animationToPlay[0] != null && animationRef[0]?.isValid() == true) {
                 try {
                     @Suppress("UNCHECKED_CAST")
@@ -340,7 +351,8 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
                 val entityRef = finalWorld.entityStore.getRefFromUUID(entityUuid)
                 if (entityRef != null && entityRef.isValid()) {
                     val store = finalWorld.entityStore.store
-                    store.forEachEntityParallel(UUIDComponent.getComponentType()) { index, archetypeChunk, commandBuffer ->
+                    try {
+                        store.forEachEntityParallel(UUIDComponent.getComponentType()) { index, archetypeChunk, commandBuffer ->
                         val ref = (archetypeChunk as ArchetypeChunk).getReferenceTo(index)
                         val uuidComp = (commandBuffer as CommandBuffer).getComponent(ref, UUIDComponent.getComponentType()) as? UUIDComponent
                         if (uuidComp != null && uuidComp.uuid == entityUuid) {
@@ -402,6 +414,12 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
                             plugin.logger.at(Level.INFO)
                                 .log("Removed interactions from entity: $entityUuid in world: ${finalWorld.name}")
                         }
+                    }
+                    } catch (e: IllegalStateException) {
+                        val retryUuid = entityUuid
+                        HytaleServer.SCHEDULED_EXECUTOR.schedule({
+                            removeInteractionFromEntity(retryUuid)
+                        }, 200L, TimeUnit.MILLISECONDS)
                     }
                 }
             }

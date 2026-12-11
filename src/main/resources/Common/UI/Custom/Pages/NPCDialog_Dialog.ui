@@ -5,18 +5,26 @@ $C.@PageOverlay {}
 $C.@Container {
   Anchor: (Width: 600, Height: 600);
 
+  #Title {
+    Group {
+      $C.@Title {
+        @Text = "NPC";
+      }
+    }
+  }
+
   #Content {
     LayoutMode: Top;
-    Padding: (Left: 20, Right: 20, Top: 20, Bottom: 20);
+    Padding: (Left: 20, Right: 20, Top: 10, Bottom: 20);
 
     // NPC Name - Centered
     Group {
       LayoutMode: Left;
       Anchor: (Height: 30);
-      Padding: (Bottom: 10);
-      
+      Padding: (Bottom: 6);
+
       Label {FlexWeight: 1;} // Spacer left
-      
+
       Label #NPCName {
         Text: "NPC Name";
         Style: (
@@ -25,27 +33,27 @@ $C.@Container {
           RenderBold: true
         );
       }
-      
+
       Label {FlexWeight: 1;} // Spacer right
     }
 
     // Dialog Title - Centered
     Group {
       LayoutMode: Left;
-      Anchor: (Height: 30);
-      Padding: (Bottom: 10);
-      
+      Anchor: (Height: 26);
+      Padding: (Bottom: 8);
+
       Label {FlexWeight: 1;} // Spacer left
-      
+
       Label #DialogTitle {
         Text: "Dialog Title";
         Style: (
           TextColor: #ffffff(1),
-          FontSize: 16,
+          FontSize: 15,
           RenderBold: true
         );
       }
-      
+
       Label {FlexWeight: 1;} // Spacer right
     }
 
@@ -54,7 +62,7 @@ $C.@Container {
       LayoutMode: TopScrolling;
       FlexWeight: 1;
       ScrollbarStyle: $C.@DefaultScrollbarStyle;
-      Padding: (Top: 10, Bottom: 10);
+      Padding: (Top: 8, Bottom: 10);
 
       Label #DialogContent {
         Text: "Dialog content goes here...";
@@ -64,9 +72,14 @@ $C.@Container {
           Wrap: true
         );
       }
+
+      Group #ClickableElements {
+        LayoutMode: Top;
+        Visible: false;
+      }
     }
 
-    // Answer Buttons - height fits visible buttons only so dialog content can expand above
+    // Answer Buttons
     Group #AnswerButtons {
       LayoutMode: Top;
       Padding: (Top: 10);
@@ -138,7 +151,7 @@ $C.@Container {
       }
     }
 
-    // Custom Buttons - Above navigation buttons (aligned like Next and Close when only 2 buttons visible)
+    // Custom Buttons
     Group {
       LayoutMode: Left;
       Anchor: (Height: 40);
@@ -159,7 +172,7 @@ $C.@Container {
       }
     }
 
-    // Navigation and Close Buttons - Fixed at bottom
+    // Navigation and Close Buttons
     Group {
       LayoutMode: Left;
       Anchor: (Height: 40);

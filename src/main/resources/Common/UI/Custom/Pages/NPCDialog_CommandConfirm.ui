@@ -1,0 +1,50 @@
+$C = "../Common.ui";
+
+$C.@PageOverlay {}
+
+$C.@Container {
+  Anchor: (Width: 480, Height: 160);
+
+  #Title {
+    Group {
+      $C.@Title {
+        @Text = "Run this command?";
+      }
+    }
+  }
+
+  #Content {
+    LayoutMode: Top;
+    Padding: (Left: 24, Right: 24, Top: 12, Bottom: 16);
+
+    Label #CommandText {
+      Text: "/command";
+      Style: (
+        TextColor: #aaffaa(1),
+        FontSize: 14,
+        Wrap: true
+      );
+      FlexWeight: 1;
+    }
+
+    Group {
+      LayoutMode: Left;
+      Anchor: (Height: 40);
+      Padding: (Top: 8, Left: 4, Right: 4);
+
+      $C.@SecondaryTextButton #ConfirmButton {
+        Text: "Confirm";
+        FlexWeight: 1;
+        Anchor: (Height: 33, Right: 6);
+      }
+
+      $C.@CancelTextButton #CancelButton {
+        Text: "Cancel";
+        FlexWeight: 1;
+        Anchor: (Height: 33, Left: 6);
+      }
+    }
+  }
+}
+
+$C.@BackButton {}

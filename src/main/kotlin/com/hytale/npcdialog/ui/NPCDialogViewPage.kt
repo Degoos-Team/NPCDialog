@@ -8,29 +8,27 @@ import com.hypixel.hytale.component.Store
 import com.hypixel.hytale.logger.HytaleLogger
 import com.hypixel.hytale.protocol.packets.interface_.CustomPageLifetime
 import com.hypixel.hytale.protocol.packets.interface_.CustomUIEventBindingType
-import com.hypixel.hytale.server.core.HytaleServer
-import com.hypixel.hytale.server.core.command.system.CommandManager
-import com.hypixel.hytale.server.core.console.ConsoleSender
+import com.hypixel.hytale.server.core.Message
 import com.hypixel.hytale.server.core.entity.entities.Player
 import com.hypixel.hytale.server.core.entity.entities.player.pages.InteractiveCustomUIPage
 import com.hypixel.hytale.server.core.ui.builder.EventData
 import com.hypixel.hytale.server.core.ui.builder.UICommandBuilder
 import com.hypixel.hytale.server.core.ui.builder.UIEventBuilder
 import com.hypixel.hytale.server.core.universe.PlayerRef
-import com.hypixel.hytale.server.core.universe.world.World
 import com.hypixel.hytale.server.core.universe.world.storage.EntityStore
 import com.hytale.npcdialog.NPCDialogPlugin
-import com.hytale.npcdialog.config.CommandsConfig
-import com.hytale.npcdialog.config.ConsoleCommandsConfig
 import com.hytale.npcdialog.model.DialogAnswer
 import com.hytale.npcdialog.model.DialogPage
 import com.hytale.npcdialog.model.NPC
+import com.hytale.npcdialog.util.Clickable
+import com.hytale.npcdialog.util.ClickableKind
+import com.hytale.npcdialog.util.DialogMarkdownParser
 import com.hytale.npcdialog.util.DialogTextFormatter
+import com.hytale.npcdialog.util.PlainText
+import com.hytale.npcdialog.util.executeDialogCommand
+import com.hytale.npcdialog.util.executeDialogCommandDeferred
 import java.util.UUID
-import java.util.concurrent.CompletableFuture
-import java.util.concurrent.TimeUnit
 import java.util.logging.Level
-import java.util.regex.Matcher
 
 class NPCDialogViewPage(
     playerRef: PlayerRef,
@@ -39,6 +37,7 @@ class NPCDialogViewPage(
 ) : InteractiveCustomUIPage<DialogPageData>(playerRef, CustomPageLifetime.CanDismiss, DialogPageData.CODEC) {
 
     private var currentPageId: UUID? = null
+    private var processingEvent = false
 
     companion object {
         private val REQUIREMENT_PAGE_ID = UUID(0L, 0L)
@@ -194,6 +193,169 @@ class NPCDialogViewPage(
         }
     }
 
+    /**
+     * Renders the dialog page content into the UI.
+     *
+     * If the parsed content contains no [Clickable] segments, the existing plain-text path is
+     * preserved exactly: a single [DialogTextFormatter]-formatted [Message] is set on
+     * `#DialogContent.TextSpans` and `#ClickableElements` remains hidden. This guarantees
+     * zero regression for pages without markdown syntax.
+     *
+     * When at least one [Clickable] segment is present, the content is rendered as an ordered
+     * inline sequence inside `#ClickableElements` (LayoutMode: Left, wrapping):
+     * - [PlainText] segments -> a [Label] node whose `TextSpans` is set via [DialogTextFormatter].
+     *   Consecutive plain-text segments are joined with [Message.join] into a single Label to
+     *   avoid spurious inline breaks between adjacent text runs (Issue 3a fix).
+     * - [Clickable] LINK segments -> a [TextButton] bound with `Action=clickableLinkOpen` and
+     *   `ClickableIndex=<N>`. Assumption A1 (client-side `Message.link`) failed in live testing —
+     *   this fallback uses a server-handled event that re-parses the segment and opens the URL
+     *   or displays it to the player (Issue 2 fix).
+     * - [Clickable] COMMAND segments -> a [TextButton] bound with `Action=clickableConfirm` and
+     *   `ClickableIndex=<N>` where N is the 0-based index among ALL [Clickable] segments.
+     *
+     * [DialogTextFormatter.format] is applied to each button label so `{#color}text{/}` tags
+     * render correctly (Issue 3b fix). TextSpans is set on the TextButton node after creation.
+     *
+     * Index convention: `clickableIndex` counts ALL [Clickable] segments (LINK and COMMAND)
+     * in document order. Both [handleClickableConfirm] and [handleClickableLinkOpen] use the
+     * same counter when resolving the clicked segment server-side via re-parse.
+     */
+    private fun renderDialogContent(
+        commandBuilder: UICommandBuilder,
+        eventBuilder: UIEventBuilder,
+        content: String
+    ) {
+        val segments = DialogMarkdownParser.parse(content)
+        val hasClickable = segments.any { it is Clickable }
+
+        if (!hasClickable) {
+            commandBuilder.set("#DialogContent.TextSpans", DialogTextFormatter.format(content))
+            commandBuilder.set("#ClickableElements.Visible", false)
+            commandBuilder.set("#DialogContent.Visible", true)
+            return
+        }
+
+        commandBuilder.set("#DialogContent.Visible", false)
+        commandBuilder.set("#ClickableElements.Visible", true)
+        commandBuilder.clear("#ClickableElements")
+
+        // One LayoutMode:Left row per newline inside the LayoutMode:Top #ClickableElements group.
+        // Both LINK and COMMAND segments become TextButtons — Message.link() corrupts TextSpans rendering,
+        // so all interactivity is driven by server events.
+        // linkIndex counts only LINK segments; commandIndex counts only COMMAND segments.
+        // commandBuilder.set(path.TextSpans, message) works on inline-created nodes (confirmed by
+        // pure-text lines rendering correctly), so TextSpans are set in a second pass after appendInline.
+        val lines = content.split("\n")
+        var lineIndex = 0
+        var linkIndex = 0
+        var commandIndex = 0
+
+        for (line in lines) {
+            val lineSegments = DialogMarkdownParser.parse(line)
+            val lineId = "DLine$lineIndex"
+
+            if (lineSegments.isEmpty() || lineSegments.all { it is PlainText && (it as PlainText).text.isBlank() }) {
+                commandBuilder.appendInline("#ClickableElements",
+                    "Group #${lineId}Sp { LayoutMode: Left; Anchor: (Height: 8); }")
+                lineIndex++
+                continue
+            }
+
+            // First pass: build the inline child-node definitions.
+            // Adjacent PlainText segments are collapsed into one Label node.
+            // LINK → blue TextButton; COMMAND → green TextButton.
+            // Text is left empty here; TextSpans are set in the second pass via commandBuilder.set().
+            val childDefs = StringBuilder()
+            var textNodeIdx = 0
+            var linkNodeIdx = 0
+            var cmdNodeIdx = 0
+            var pendingText = false
+
+            for (seg in lineSegments) {
+                when (seg) {
+                    is PlainText -> if (!pendingText) {
+                        childDefs.append("Label #${lineId}P$textNodeIdx { Style: (TextColor: #ffffff(1), FontSize: 14); } ")
+                        pendingText = true
+                    }
+                    is Clickable -> {
+                        if (pendingText) { textNodeIdx++; pendingText = false }
+                        when (seg.kind) {
+                            ClickableKind.LINK ->
+                                childDefs.append(
+                                    "TextButton #${lineId}L$linkNodeIdx { Text: \"\"; Anchor: (Height: 20); " +
+                                    "Style: (Default: (Background: (Color: #00000000), LabelStyle: (TextColor: #aaddff(1), FontSize: 14)), " +
+                                    "Hovered: (Background: (Color: #00000000), LabelStyle: (TextColor: #cceeff(1), FontSize: 14))); } "
+                                ).also { linkNodeIdx++ }
+                            ClickableKind.COMMAND ->
+                                childDefs.append(
+                                    "TextButton #${lineId}C$cmdNodeIdx { Text: \"\"; Anchor: (Height: 20); " +
+                                    "Style: (Default: (Background: (Color: #00000000), LabelStyle: (TextColor: #aaffaa(1), FontSize: 14)), " +
+                                    "Hovered: (Background: (Color: #00000000), LabelStyle: (TextColor: #ccffcc(1), FontSize: 14))); } "
+                                ).also { cmdNodeIdx++ }
+                        }
+                    }
+                }
+            }
+
+            commandBuilder.appendInline("#ClickableElements",
+                "Group #$lineId { LayoutMode: Left; Anchor: (Height: 22); $childDefs}")
+
+            // Second pass: set TextSpans and event bindings.
+            // Consecutive PlainText segments are joined into one Message before being set on the Label.
+            val textBuf = mutableListOf<Message>()
+            textNodeIdx = 0; linkNodeIdx = 0; cmdNodeIdx = 0
+
+            fun flushText() {
+                if (textBuf.isEmpty()) return
+                val joined = if (textBuf.size == 1) textBuf[0] else Message.join(*textBuf.toTypedArray())
+                commandBuilder.set("#$lineId #${lineId}P$textNodeIdx.TextSpans", joined)
+                textNodeIdx++
+                textBuf.clear()
+            }
+
+            for (seg in lineSegments) {
+                when (seg) {
+                    is PlainText -> textBuf.add(DialogTextFormatter.format(seg.text))
+                    is Clickable -> {
+                        flushText()
+                        when (seg.kind) {
+                            ClickableKind.LINK -> {
+                                commandBuilder.set(
+                                    "#$lineId #${lineId}L$linkNodeIdx.TextSpans",
+                                    DialogTextFormatter.format(seg.label)
+                                )
+                                eventBuilder.addEventBinding(
+                                    CustomUIEventBindingType.Activating,
+                                    "#$lineId #${lineId}L$linkNodeIdx",
+                                    EventData.of("Action", "clickableLinkOpen")
+                                        .append("ClickableIndex", linkIndex.toString()),
+                                    false
+                                )
+                                linkNodeIdx++; linkIndex++
+                            }
+                            ClickableKind.COMMAND -> {
+                                commandBuilder.set(
+                                    "#$lineId #${lineId}C$cmdNodeIdx.TextSpans",
+                                    DialogTextFormatter.format(seg.label)
+                                )
+                                eventBuilder.addEventBinding(
+                                    CustomUIEventBindingType.Activating,
+                                    "#$lineId #${lineId}C$cmdNodeIdx",
+                                    EventData.of("Action", "clickableConfirm")
+                                        .append("ClickableIndex", commandIndex.toString()),
+                                    false
+                                )
+                                cmdNodeIdx++; commandIndex++
+                            }
+                        }
+                    }
+                }
+            }
+            flushText()
+            lineIndex++
+        }
+    }
+
     private fun buildNormalPage(npc: NPC, commandBuilder: UICommandBuilder, eventBuilder: UIEventBuilder) {
         val capturedPageId = currentPageId
         val currentPage: DialogPage? = when {
@@ -223,7 +385,7 @@ class NPCDialogViewPage(
             currentPage.title?.takeUnless { it.isBlank() } ?: npc.displayTitle
         ))
         val dialogContent = currentPage.content ?: ""
-        commandBuilder.set("#DialogContent.TextSpans", DialogTextFormatter.format(dialogContent))
+        renderDialogContent(commandBuilder, eventBuilder, dialogContent)
 
         var answerIndex = 0
         for (answer in currentPage.answers) {
@@ -294,17 +456,25 @@ class NPCDialogViewPage(
     }
 
     override fun handleDataEvent(ref: Ref<EntityStore>, store: Store<EntityStore>, data: DialogPageData) {
-        super.handleDataEvent(ref, store, data)
-        val player = store.getComponent(ref, Player.getComponentType()) as? Player ?: return
-        if (data.Action == null) return
+        if (processingEvent) return
+        processingEvent = true
+        try {
+            super.handleDataEvent(ref, store, data)
+            val player = store.getComponent(ref, Player.getComponentType()) as? Player ?: return
+            if (data.Action == null) return
 
-        when (data.Action) {
-            "answer" -> handleAnswer(player, data, store)
-            "next" -> handleNext(player, store)
-            "previous" -> handlePrevious(player)
-            "close" -> handleClose(player, store)
-            "custom1" -> handleCustomButton1(player, store)
-            "custom2" -> handleCustomButton2(player, store)
+            when (data.Action) {
+                "answer" -> handleAnswer(player, data, store)
+                "next" -> handleNext(player, store)
+                "previous" -> handlePrevious(player)
+                "close" -> handleClose(player, store)
+                "custom1" -> handleCustomButton1(player, store)
+                "custom2" -> handleCustomButton2(player, store)
+                "clickableConfirm" -> handleClickableConfirm(player, data, ref, store)
+                "clickableLinkOpen" -> handleClickableLinkOpen(player, data)
+            }
+        } finally {
+            processingEvent = false
         }
     }
 
@@ -400,109 +570,69 @@ class NPCDialogViewPage(
     }
 
     private fun executeCommand(player: Player, command: String) {
-        if (command.isBlank()) return
-        try {
-            val commandManager = CommandManager.get() ?: return
-            val playerName = playerRef.uuid.toString().trim()
-            if (playerName.isEmpty()) {
-                plugin.logger.at(Level.WARNING).log("Player name is empty, cannot replace selectors")
-                return
-            }
-            var processedCommand = command.replace("{player}", playerName)
-            val baseCommand = processedCommand.trim().split("\\s+".toRegex())[0].lowercase()
-            val consoleCommandsConfig: ConsoleCommandsConfig? = plugin.getConsoleCommandsConfig()
-            val shouldExecuteAsConsole = consoleCommandsConfig != null &&
-                (consoleCommandsConfig.shouldExecuteAsConsole(processedCommand) ||
-                    consoleCommandsConfig.shouldExecuteAsConsole(baseCommand))
-            processedCommand = processedCommand.replace(Regex("@p(\\[.*?\\])?(?=\\s|\$)"), Matcher.quoteReplacement(playerName))
-            processedCommand = processedCommand.replace(Regex("@s(\\[.*?\\])?(?=\\s|\$)"), Matcher.quoteReplacement(playerName))
-            processedCommand = processedCommand.replace("@p", playerName)
-            processedCommand = processedCommand.replace("@s", playerName)
-            val finalProcessedCommand = processedCommand
-            val finalCommandManager = commandManager
-            if (shouldExecuteAsConsole) {
-                val consoleSender = ConsoleSender.INSTANCE
-                finalCommandManager.handleCommand(consoleSender, finalProcessedCommand)
-            } else {
-                val commandsConfig: CommandsConfig? = plugin.getCommandsConfig()
-                val needsPermission = commandsConfig != null && commandsConfig.requiresPlayerPermission(finalProcessedCommand)
-                if (needsPermission && commandsConfig != null) {
-                    val permission = commandsConfig.getPermissionForCommand(finalProcessedCommand)
-                    grantPermissionTemporarilyViaCommand(player, permission) {
-                        finalCommandManager.handleCommand(playerRef, finalProcessedCommand)
-                    }
-                } else {
-                    finalCommandManager.handleCommand(playerRef, finalProcessedCommand)
-                }
-            }
-        } catch (e: Exception) {
-            (plugin.logger.at(Level.WARNING).withCause(e) as HytaleLogger.Api)
-                .log("Failed to execute command: $command")
-        }
+        executeDialogCommand(plugin, player, playerRef, command)
     }
 
     private fun executeCommandDeferred(player: Player, command: String, store: Store<EntityStore>) {
-        if (command.isBlank()) return
-        var world: World? = null
-        try {
-            val ext = store.externalData
-            if (ext is EntityStore) {
-                world = ext.world
-            }
-        } catch (_: Exception) {}
-        val w: World? = world
-        HytaleServer.get().getTaskScheduler().schedule({
-            if (w != null) {
-                w.execute { executeCommand(player, command) }
-            } else {
-                executeCommand(player, command)
-            }
-        }, 200L, TimeUnit.MILLISECONDS)
+        executeDialogCommandDeferred(plugin, player, playerRef, command, store)
     }
 
-    private fun grantPermissionTemporarilyViaCommand(player: Player, permission: String?, callback: Runnable) {
-        if (permission.isNullOrBlank()) {
-            callback.run()
-            return
+    /**
+     * Handles the `clickableConfirm` action emitted when a player clicks a COMMAND-type
+     * clickable element rendered by [renderDialogContent].
+     *
+     * Security note (T-06-03): the command string is never taken from the client payload.
+     * Instead, [data.ClickableIndex] is used only to look up the clicked element by re-parsing
+     * the current page's content fresh via [DialogMarkdownParser] (Pitfall 4: no stale cache).
+     * A forged or stale index that does not resolve to a [ClickableKind.COMMAND] segment
+     * returns silently — no command is executed.
+     *
+     * Index convention: [ClickableIndex] is the 0-based index among ALL [Clickable] segments
+     * in document order (both LINK and COMMAND share the `clickableIndex` counter in
+     * [renderDialogContent]). The guard `segment.kind != COMMAND` ensures only COMMAND
+     * segments proceed to the confirm modal.
+     */
+    private fun handleClickableConfirm(
+        player: Player,
+        data: DialogPageData,
+        ref: Ref<EntityStore>,
+        store: Store<EntityStore>
+    ) {
+        val index = data.ClickableIndex?.toIntOrNull() ?: return
+        val npc = plugin.getNPCManager()?.getNPC(npcId) ?: return
+        val capturedPageId = currentPageId ?: return
+        val page = npc.getPage(capturedPageId) ?: return
+        // Re-parse fresh (Pitfall 4). commandIndex counts only COMMAND segments, matching
+        // the commandIndex counter in renderDialogContent — so filter to COMMAND only here.
+        val commandSegments = DialogMarkdownParser.parse(page.content)
+            .filterIsInstance<Clickable>()
+            .filter { it.kind == ClickableKind.COMMAND }
+        val segment = commandSegments.getOrNull(index) ?: return
+        val target = segment.target
+        // Use the markdown title as the confirmation message when provided;
+        // fall back to the visible label so the player always sees something meaningful.
+        val confirmMessage = segment.title ?: segment.label
+        val confirmPage = NPCDialogCommandConfirmPage(playerRef, confirmMessage) {
+            executeCommandDeferred(player, target, store)
         }
-        val playerUuid = playerRef.uuid
-        val commandManager = CommandManager.get()
-        if (commandManager == null) {
-            callback.run()
-            return
-        }
-        if (playerRef.hasPermission(permission)) {
-            callback.run()
-            return
-        }
-        val console = ConsoleSender.INSTANCE
-        val finalCommandManager = commandManager
-        try {
-            val grantCommand = "lp user $playerUuid permission set $permission true"
-            commandManager.handleCommand(console, grantCommand)
-            try {
-                Thread.sleep(100L)
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-            }
-            callback.run()
-            CompletableFuture.runAsync {
-                try {
-                    Thread.sleep(500L)
-                    val revokeCommand = "lp user $playerUuid permission unset $permission"
-                    finalCommandManager.handleCommand(console, revokeCommand)
-                } catch (_: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                } catch (e: Exception) {
-                    (plugin.logger.at(Level.WARNING).withCause(e) as HytaleLogger.Api)
-                        .log("Failed to revoke temporary permission: $permission")
-                }
-            }
-        } catch (e: Exception) {
-            (plugin.logger.at(Level.WARNING).withCause(e) as HytaleLogger.Api)
-                .log("Failed to grant temporary permission via LuckPerms /lp command: $permission")
-            callback.run()
-        }
+        player.pageManager.openCustomPage(ref, store, confirmPage)
+    }
+
+    private fun handleClickableLinkOpen(player: Player, data: DialogPageData) {
+        val index = data.ClickableIndex?.toIntOrNull() ?: return
+        val npc = plugin.getNPCManager()?.getNPC(npcId) ?: return
+        val capturedPageId = currentPageId ?: return
+        val page = npc.getPage(capturedPageId) ?: return
+        val linkSegments = DialogMarkdownParser.parse(page.content)
+            .filterIsInstance<Clickable>()
+            .filter { it.kind == ClickableKind.LINK }
+        val segment = linkSegments.getOrNull(index) ?: return
+        playerRef.sendMessage(
+            Message.join(
+                Message.raw("Link: ").color("#aaddff"),
+                Message.raw(segment.target).color("#ffffff")
+            )
+        )
     }
 
     private fun handleNext(player: Player, store: Store<EntityStore>) {
@@ -650,6 +780,7 @@ class NPCDialogViewPage(
 class DialogPageData {
     var Action: String? = null
     var AnswerId: String? = null
+    var ClickableIndex: String? = null
 
     companion object {
         val CODEC: BuilderCodec<DialogPageData> = BuilderCodec.builder(DialogPageData::class.java) { DialogPageData() }
@@ -662,6 +793,11 @@ class DialogPageData {
                 KeyedCodec("AnswerId", Codec.STRING),
                 { d, v -> (d as DialogPageData).AnswerId = v as? String },
                 { d -> (d as DialogPageData).AnswerId }
+            )
+            .addField(
+                KeyedCodec("ClickableIndex", Codec.STRING),
+                { d, v -> (d as DialogPageData).ClickableIndex = v as? String },
+                { d -> (d as DialogPageData).ClickableIndex }
             )
             .build()
     }
