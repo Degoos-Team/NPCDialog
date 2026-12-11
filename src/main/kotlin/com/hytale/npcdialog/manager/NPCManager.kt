@@ -301,7 +301,7 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
             } catch (e: IllegalStateException) {
                 // The Store's ParallelTask is already running (another NPC setup is in flight).
                 // Retry this entity after a short delay so it still gets its interaction configured.
-                HytaleServer.SCHEDULED_EXECUTOR.schedule({
+                HytaleServer.get().getTaskScheduler().schedule({
                     addInteractionToEntity(validRef, world)
                 }, 200L, TimeUnit.MILLISECONDS)
                 return@execute
@@ -417,7 +417,7 @@ class NPCManager(private val plugin: NPCDialogPlugin) {
                     }
                     } catch (e: IllegalStateException) {
                         val retryUuid = entityUuid
-                        HytaleServer.SCHEDULED_EXECUTOR.schedule({
+                        HytaleServer.get().getTaskScheduler().schedule({
                             removeInteractionFromEntity(retryUuid)
                         }, 200L, TimeUnit.MILLISECONDS)
                     }
